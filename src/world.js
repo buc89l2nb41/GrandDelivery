@@ -22,6 +22,7 @@ LAYOUT.railTop = LAYOUT.embankH + 0.32;
 /** half width / half length of parked vehicles as walk colliders (collide.js sizes: auto 1.42 × 2.84 m,
  *  bike 0.76 × 1.92 m); models face +z (METHODS §35.2) */
 export const PARKED_HALF = { auto: [0.71, 1.42], bike: [0.38, 0.96] };
+LAYOUT.northEnd = 94.6;       // §71: the street dead-ends against the north hill; nobody (on foot or driving) gets past this z
 LAYOUT.driveZMin = -167;      // vehicles stop on the ghat plaza, short of the river wall (METHODS §28)
 
 /** The river at the south end of the street (METHODS §28). It runs across the street axis (along x) and

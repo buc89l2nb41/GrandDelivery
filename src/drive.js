@@ -123,7 +123,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     v.fwd += THREE.MathUtils.clamp(want - v.fwd, -2.5 * dt, 1.2 * dt);
     v.yaw += -a.r * S.turn * (0.45 + 0.55 * Math.min(1, Math.abs(v.fwd) / S.walk)) * dt;
     v.x += Math.sin(v.yaw) * v.fwd * dt; v.z += Math.cos(v.yaw) * v.fwd * dt;
-    const zLo = layout.driveZMin ?? layout.zMin - 25, zHi = layout.zMax + 12;
+    const zLo = layout.driveZMin ?? layout.zMin - 25, zHi = layout.northEnd - 1.2;   // the hill foot (§71)
     v.x = THREE.MathUtils.clamp(v.x, X_MIN, X_MAX); v.z = THREE.MathUtils.clamp(v.z, zLo, zHi);
     // bodies: vehicles and the other cows push it back (capsules, as for vehicles) and stop it
     const me = () => capsule('cow', v.x, v.z, v.yaw);
@@ -340,7 +340,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     // walls: the shop fronts / kiosks (x) and the street's ends (z)
     if (v.x < X_MIN) { v.x = X_MIN; resolve(1, 0); }
     if (v.x > X_MAX) { v.x = X_MAX; resolve(-1, 0); }
-    const zLo = RIVER.south + 3, zHi = layout.zMax + 12;   // §68: on past the plaza, down the ghat, into the river
+    const zLo = RIVER.south + 3, zHi = layout.northEnd - 1.5;   // §68: on past the plaza, down the ghat, into the river
     if (v.z < zLo) { v.z = zLo; resolve(0, 1); }
     if (v.z > zHi) { v.z = zHi; resolve(0, -1); }
     // other vehicles and cows

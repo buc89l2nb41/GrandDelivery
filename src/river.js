@@ -387,7 +387,10 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   st.feetWater = 0; st.strideAcc = 0; st.side = 1;
   game.toxic = game.toxic || 0;
   // street east edge 11.0: up the embankment slope onto the ballast shoulder, short of the sleepers / train (§35.2)
-  rig.bounds = (z) => (z < Rv.plaza - 0.6 ? [Rv.xMin, Rv.xMax] : [-5.5, 11.0]);
+  // §71: the railway fence (edges.js, x 10.4) now marks the east limit along the street and the plaza: 10.05 is the
+  // body (r 0.32) against it. West of the street the plaza ends at its compound walls (x -34.6), the river and the
+  // far bank at the float lines / walls / far fence (xMin, xMax).
+  rig.bounds = (z) => (z >= Rv.plaza - 0.6 ? [-5.5, 10.05] : z >= Rv.north ? [Rv.xMin, 10.05] : [Rv.xMin, Rv.xMax]);
   rig.floorAt = (x, z) => groundAt(x, z);
 
   const P = () => rig.player.position;
@@ -570,7 +573,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       else if (ok(st.prevX, p.z)) p.x = st.prevX;
       else { p.x = st.prevX; p.z = st.prevZ; }
     }
-    p.z = Math.max(p.z, Rv.farEnd + 1.2);
+    p.z = Math.max(p.z, Rv.farEnd + 0.45);   // against the far-bank shop fronts (z -262), not a metre short of them (§71)
     rig.pushOut(p);   // far-bank buildings and the chai stall (METHODS §35)
     // boats are solid for someone in the water: push out sideways from the hull's footprint (boat-local box)
     if (st.wet) for (const o of group.children) {

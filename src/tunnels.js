@@ -18,20 +18,25 @@ import { LAYOUT } from './world.js';
 /** portal planes (street z): the train leaves the north tunnel heading -z and enters the south one */
 export const TUNNEL = { north: 165, south: -335, bore: 190 };
 
-const HALF_W = 3.2, SPRING = 4.2;           // opening half width, wall height to the springing of the arch
+const HALF_W = 3.2, SPRING = 4.2;
+const mulberry = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };           // opening half width, wall height to the springing of the arch
 const FACADE_W = 30, FACADE_H = 12, FACADE_T = 2.0;
 
-/** hill height at (rx = x - railX, u = metres into the hill past the portal plane) */
-function hillHeight(rx, u, seed) {
+/** hill height at (rx = x - railX, u = metres into the hill past the portal plane). `foot` (§71, north end only):
+ *  where a steep front face starts (u), so the street dead-ends against the hillside instead of open ground */
+function hillHeight(rx, u, seed, foot = null) {
   const s = (a) => Math.sin(a + seed);
-  const front = THREE.MathUtils.smoothstep(u, -38, 45);                 // rises from the plain to the crest
+  const front = foot === null
+    ? THREE.MathUtils.smoothstep(u, -38, 45)                            // rises from the plain to the crest
+    : 0.55 * THREE.MathUtils.smoothstep(u, foot, foot + 16) + 0.45 * THREE.MathUtils.smoothstep(u, foot + 10, 45);   // ≈ 50° at the foot
   const back = 1 - THREE.MathUtils.smoothstep(u, 240, 330);
   const side = 1 - THREE.MathUtils.smoothstep(Math.abs(rx + 8 * s(u * 0.01)), 70, 150);
   const lumps = 1 + 0.18 * s(rx * 0.045) * s(u * 0.031 + 1.7) + 0.1 * s(rx * 0.11 + u * 0.07);
   let h = 26 * front * back * side * lumps;
   if (u < 1.0) {
     // the cutting: flat for the embankment, steep (≈ 50°) sides; the facade covers its end
-    h = Math.min(h, Math.max(0, (Math.abs(rx) - 5.2) * 1.2));
+    // (steeper on the street side at the north end, §71, so the street meets a face, not a shallow valley)
+    h = Math.min(h, Math.max(0, (Math.abs(rx) - 5.2) * (foot !== null && rx < 0 ? 1.9 : 1.2)));
   } else {
     if (Math.abs(rx) < 9) h = Math.max(h, LAYOUT.embankH + SPRING + HALF_W + 3.2);   // cover over the bore
     // just behind the facade the ground stays under the coping and climbs from there: otherwise the hill's front
@@ -42,9 +47,10 @@ function hillHeight(rx, u, seed) {
 }
 
 /** u rows: dense near the portal (the cutting / cover step sits between u = 0.9 and 1.1, inside the facade) */
-function rows() {
+function rows(foot) {
   const u = [];
-  for (let v = -60; v < -6; v += 4) u.push(v);
+  if (foot !== null) for (let v = foot - 6; v < foot + 22; v += 1.5) u.push(v);   // the steep foot, finely
+  for (let v = foot !== null ? foot + 22 : -60; v < -6; v += 4) u.push(v);
   for (let v = -6; v < 0.9; v += 1.5) u.push(v);
   u.push(0.9, 1.1, 2.5, 4, 6);
   for (let v = 9; v <= 340; v += 5) u.push(v);
@@ -58,12 +64,12 @@ function cols() {
   return x;
 }
 
-function hillGeometry(dir, z0, seed) {
-  const U = rows(), X = cols(), nx = X.length;
+function hillGeometry(dir, z0, seed, foot) {
+  const U = rows(foot), X = cols(), nx = X.length;
   const pos = [], uv = [], idx = [];
   for (const u of U) for (const rx of X) {
     const x = LAYOUT.railX + rx, z = z0 + dir * u;
-    pos.push(x, hillHeight(rx, u, seed) - 0.05, z);
+    pos.push(x, hillHeight(rx, u, seed, foot) - 0.05, z);
     uv.push(x / 9, z / 9);
   }
   for (let j = 0; j < U.length - 1; j++) for (let i = 0; i < nx - 1; i++) {
@@ -130,12 +136,30 @@ export function buildTunnels(parent) {
   const veilMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.34, depthWrite: false, fog: false, side: THREE.DoubleSide });
   const veils = [];
   const facadeGeo = facadeGeometry();
-  [[TUNNEL.north, 1, 0.0], [TUNNEL.south, -1, 2.3]].forEach(([z0, dir, seed]) => {
+  [[TUNNEL.north, 1, 0.0, LAYOUT.northEnd + 1.6 - TUNNEL.north], [TUNNEL.south, -1, 2.3, null]].forEach(([z0, dir, seed, foot]) => {
     const g = new THREE.Group();
     g.name = dir > 0 ? 'tunnel-north' : 'tunnel-south';
-    const hill = new THREE.Mesh(hillGeometry(dir, z0, seed), ground);
+    const hill = new THREE.Mesh(hillGeometry(dir, z0, seed, foot), ground);
     hill.receiveShadow = true; hill.castShadow = true;
     g.add(hill);
+    // boulders tumbled to the foot of the north face (§71): break the line where the street meets the slope
+    if (foot !== null) {
+      const rock = pbr('dry_ground_rocks', { tile: 2.5, color: '#9c8f80' });
+      const rng = mulberry(7);
+      const geo = new THREE.IcosahedronGeometry(1, 1);
+      { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const k = 0.8 + 0.35 * Math.sin(p.getX(i) * 3.1 + p.getY(i) * 2.3) * Math.cos(p.getZ(i) * 2.7); p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k); } geo.computeVertexNormals(); }
+      const n = 26, im = new THREE.InstancedMesh(geo, rock, n), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+      for (let i = 0; i < n; i++) {
+        const x = -9 + rng() * 19.5, du = rng() ** 1.6 * 9, u = foot + 0.6 + du, rx = x - LAYOUT.railX;
+        const sc = 0.5 + rng() * (i < 8 ? 1.6 : 0.9);
+        const y = hillHeight(rx, u, seed, foot) * 0.6 + sc * 0.15;
+        q.setFromEuler(e.set(rng() * 3, rng() * 6, rng() * 3));
+        m4.compose(new THREE.Vector3(x, y, z0 + dir * u), q, new THREE.Vector3(sc * (1 + rng() * 0.5), sc * (0.6 + rng() * 0.3), sc * (1 + rng() * 0.4)));
+        im.setMatrixAt(i, m4);
+      }
+      im.castShadow = im.receiveShadow = true;
+      g.add(im);
+    }
     // portal: the facade's front face sits 0.5 m out of the portal plane, the rest goes into the hill
     const yaw = dir > 0 ? 0 : Math.PI;                     // local +z runs into the hill
     const at = (o, x, y, u) => { o.position.set(LAYOUT.railX + x, y, z0 + dir * u); o.rotation.y = yaw; return o; };

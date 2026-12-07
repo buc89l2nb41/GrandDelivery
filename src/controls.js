@@ -52,6 +52,7 @@ export class CameraRig {
     // floor height under the camera boom, on-foot speeds [walk, run] (water is slower) and a lock while
     // the player rides the ferry
     this.bounds = () => [-5.5, 10.8];
+    this.zMax = Infinity;               // set by main.js to LAYOUT.northEnd (§71)
     this.floorAt = () => 0;
     this.solids = [];          // walk colliders set by main.js: turned boxes and circles (METHODS §35)
     this.speeds = null;
@@ -301,6 +302,7 @@ export class CameraRig {
         mv.normalize();
         this.player.position.addScaledVector(mv, sp);
         this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, ...this.bounds(this.player.position.z));
+        this.player.position.z = Math.min(this.player.position.z, this.zMax);   // the north hill foot (§71)
         this.pushOut(this.player.position);
         if (!this.firstPerson) {
           const target = Math.atan2(mv.x, mv.z); // character model faces +z

@@ -89,7 +89,7 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     v.x += Math.sin(v.yaw) * v.fwd * dt;
     v.z += Math.cos(v.yaw) * v.fwd * dt;
     v.x = THREE.MathUtils.clamp(v.x, -5.2, 5.8);
-    v.z = THREE.MathUtils.clamp(v.z, layout.driveZMin ?? layout.zMin - 25, layout.zMax + 12);
+    v.z = THREE.MathUtils.clamp(v.z, layout.driveZMin ?? layout.zMin - 25, layout.northEnd - 1.5);
     // capsule push-out (collide.js, METHODS §27); he slows a little, never bounces
     const bodies = life.vehicles.filter((o) => o !== v).map((o) => capsule(o.kind, o.x, o.z, o.driven || o.parked ? o.yaw : o.g.rotation.y))
       .concat(cattle ? cattle.cows.map((c) => capsule('cow', c.root.position.x, c.root.position.z, c.root.rotation.y)) : []);

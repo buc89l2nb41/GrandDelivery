@@ -18,6 +18,7 @@ import { loadVehicles } from './vehicles.js';
 import { createDriving } from './drive.js';
 import { createMissions } from './missions.js';
 import { buildTunnels, TUNNEL } from './tunnels.js';
+import { buildEdges } from './edges.js';
 import { createAudio } from './audio.js';
 import { loadSave, writeSave, clearSave } from './save.js';
 import { createPause } from './pause.js';
@@ -76,6 +77,7 @@ const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerH
 
 const { world, train, treeSpots, cowSpots, parked, solids } = buildWorld();
 const tunnels = buildTunnels(world);                // a hill and a portal at each end of the line (§69)
+const edges = buildEdges(world);                    // fences, walls, float lines on every limit you can't cross (§71)
 scene.add(world);
 world.add(camera);
 world.add(createTrees(treeSpots));
@@ -127,7 +129,8 @@ let avatar = null, playerVisual = null;
 try { avatar = new Avatar(await loadCharacter('player_m', setupMaterial)); }
 catch (e) { console.warn('player GLB failed, using capsule', e); playerVisual = createPlayerVisual(life.crowdMaterial); }
 const rig = new CameraRig(camera, renderer.domElement, world, avatar ? avatar.root : playerVisual.mesh);
-rig.solids = solids;   // shop / kiosk / prop footprints the player can't walk through (METHODS §35)
+rig.solids = solids.concat(edges.solids);   // shop / kiosk / prop footprints the player can't walk through (METHODS §35), edge walls (§71)
+rig.zMax = LAYOUT.northEnd;                  // the north hill's foot (§71)
 // parked vehicles block walking where they stand now: they can be stolen, driven off and left elsewhere (§35.2)
 {
   const dyn = [];
