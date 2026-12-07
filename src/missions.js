@@ -334,6 +334,7 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
       if ((J.need === 'auto' || J.need === 'bike') && last && last.kind === J.need && !last.driven && !last.police) {
         last.x = J.at.x + 1.6; last.z = J.at.z; last.yaw = Math.PI; last.parked = true; last.fwd = 0;
         if (last.drowned) { last.drowned = false; last.y = 0; last.vy = 0; last.pitchV = 0; last.lean = 0; }   // out of the river (§68)
+        if (last.fallen) { last.fallen = false; last.raising = false; last.y = 0; last.lean = 0; }   // brought back standing (§72)
         if (last.ob) { last.ob.x = last.x; last.ob.z = last.z; }
         rig.player.position.set(J.at.x + 2.9, 0, J.at.z);
         hud.toast(`다시 도전: ${J.title} — 옆의 ${J.need === 'auto' ? '오토' : '오토바이'}에 F`, 2);

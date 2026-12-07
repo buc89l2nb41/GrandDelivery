@@ -159,12 +159,16 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
   }
 
   function enter(o, J = null) {
-    if (o.fallen) { o.fallen = false; o.lean = 0; o.y = 0; o.pitchV = 0; hud.toast('오토바이를 일으켜 세웠어요', 1.2); }   // §72
+    // a dropped bike (§72): you haul it up as you get on — the ride's own lean starts from where it lies and eases
+    // back upright (about 0.6 s), its side lifted off the ground meanwhile (righting, below)
+    let up = 0;
+    if (o.fallen) { up = o.lean; o.fallen = false; o.raising = false; o.righting = true; o.pitchV = 0; hud.toast('오토바이를 일으켜 세웁니다', 1.2); }
     const moving = J ? J.moving : !o.parked && (o.cur ?? o.speed) > 0.5;
     const hadRiders = J ? J.hadRiders : o.riders.length;
     if (!J) life.steal(o);
     o.fwd = Math.min(o.fwd || 0, 3);           // the scuffle slows it down
     v = o; steer = 0;
+    if (up) lean = up;
     rig.drive = o;
     rig.sinceDrag = 99;
     life.alarm(o.x, o.z, 14);
@@ -190,7 +194,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     rig.drive = null;
     rig.camYaw = o.yaw + Math.PI;
     life.setThreat(null);
-    o.lean = 0; rig.player.rotation.z = 0; lean = 0;
+    o.lean = 0; o.righting = false; o.lift = 0; rig.player.rotation.z = 0; lean = 0;
     if (horn) { horn = false; onEvent('horn', { on: false }); }
     v = null;
     onEvent('exit', { vehicle: o });
@@ -212,14 +216,14 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
   // its side, scraping (5.5 m/s² once down), spinning a little round itself, along the line it was travelling;
   // an auto rolls on upright, braking at 3 m/s². Either stops dead against the street's edges, another vehicle or
   // a cow. While it moves it stays `driven` (unmanned), so walkers in its way are knocked down as by any vehicle;
-  // stopped, it is parked where it lies; a fallen bike is stood up again when you get on it.
+  // stopped, it is parked where it lies; a fallen bike stays down until somebody stands it up (life.raise).
   const wrecks = new Set();
   function bail() {
     const o = v, sg = Math.sign(o.fwd) || 1, sp = Math.abs(o.fwd);
     const side = o.kind === 'bike' ? (Math.abs(lean) > 0.05 ? Math.sign(lean) : (Math.random() < 0.5 ? -1 : 1)) : 0;
     const hx = Math.sin(o.yaw) * sg, hz = Math.cos(o.yaw) * sg;
     o.wreck = { t: 0, vx: hx * sp, vz: hz * sp, side, spin: side * 0.9 * Math.min(1, sp / 10), sg, hit: false };
-    o.unmanned = true;
+    o.unmanned = true; o.righting = false; o.lift = 0;
     wrecks.add(o);
     last = o;
     if (horn) { horn = false; onEvent('horn', { on: false }); }
@@ -271,8 +275,8 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
       if (sp < 0.05 && (o.kind !== 'bike' || W.t > 0.35)) {
         wrecks.delete(o); o.wreck = null; o.unmanned = false;
         o.driven = false; o.parked = true; o.fwd = 0;
-        if (o.kind === 'bike' && !o.police) o.fallen = true;          // lies there until you stand it up
-        else { o.lean = 0; o.y = 0; }                                 // the constable's: he rights it himself
+        if (o.kind === 'bike') o.fallen = true;                       // lies there until somebody stands it up
+        else { o.lean = 0; o.y = 0; }
         if (!o.drowned) life.abandon(o);
       }
     }
@@ -395,6 +399,10 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     const want = v.kind === 'bike' ? -THREE.MathUtils.clamp(ideal, -0.42, 0.42) : THREE.MathUtils.clamp(ideal, -0.4, 0.4) * 0.15;
     lean += (want - lean) * Math.min(1, dt * 5);
     v.lean = lean;
+    if (v.righting) {                                     // standing a dropped bike up (§72): lift its side with the lean
+      const k = (Math.sin(Math.abs(lean)) - Math.sin(0.42)) / (1 - Math.sin(0.42));
+      if (k <= 0) { v.righting = false; v.lift = 0; } else v.lift = 0.3 * k;
+    }
     v.x += Math.sin(v.yaw) * v.fwd * dt;
     v.z += Math.cos(v.yaw) * v.fwd * dt;
     // world bounds: kerb-to-kiosk corridor and the street's ends

@@ -220,7 +220,11 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       } else {
         const bx = v.x - Math.cos(v.yaw) * 0.7, bz = v.z + Math.sin(v.yaw) * 0.7;
         const ex = bx - cop.pos.x, ez = bz - cop.pos.z, e = Math.hypot(ex, ez);
-        if (e < 0.25) { mount(); return; }
+        if (e < 0.25) {
+          // his bike lies where you dropped it (§72): he stands it up first (life.raise, about a second)
+          if (v.fallen) { life.raise(v); cop.yaw = Math.atan2(v.x - cop.pos.x, v.z - cop.pos.z); drawCop('idle', 0.3); return; }
+          mount(); return;
+        }
         const run = e > 8 && !!cop.V.clips.run, sp = run ? 4.4 : 1.5;   // far from it (you rode it off): runs
         const st = Math.min(e, sp * dt);
         cop.pos.x += (ex / e) * st; cop.pos.z += (ez / e) * st; cop.yaw = Math.atan2(ex, ez);

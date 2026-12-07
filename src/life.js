@@ -543,16 +543,33 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     const v = w.goal; w.goal = null;
     w.hidden = true;
     v.riders.push({ V: w.V, idx: w.idx, phase: 0, seat: SEATS[v.kind][Math.min(v.riders.length, 1)], walker: w, owner: true });
+    if (v.fallen) raise(v);                          // the first one back stands their dropped bike up (§72)
     if (--v.reclaiming > 0) return;
-    // everyone is on: back into traffic
+    if (v.fallen) { v.goWhenUp = true; return; }     // off they go once it is upright
+    goBack(v);
+  }
+  // everyone is on: back into traffic
+  function goBack(v) {
     v.reclaiming = 0; v.reclaimT = null; v.owners = null;
     v.parked = false; v.driven = false;
-    if (v.fallen) { v.fallen = false; v.lean = 0; v.y = 0; }   // they stand their dropped bike up first (§72)
     v.dir = Math.cos(v.yaw) >= 0 ? 1 : -1;
     v.laneX = v.dir < 0 ? -1.8 : 1.8;
     v.speed = v.kind === 'auto' ? R(4.5, 6.5) : R(6, 9); v.cur = 0;
     if (v.ob) { v.ob.x = 1e4; v.ob.z = 1e4; }       // its parking spot is free now
     onEvent('reclaim', v);
+  }
+  // a dropped bike (§72, drive.js wreckStep leaves it `fallen`, on its side) stays down until somebody stands it
+  // up: its owners when they come back for it, the constable before he gets on (police.js), you when you get on
+  // (drive.js, through its own lean). raise() swings it upright over about a second (lean eased down at 1.7 rad/s,
+  // its side lifted off the ground with it); then it is an ordinary parked bike again.
+  function raise(v) { if (v.fallen) v.raising = true; }
+  function raiseStep(v, dt) {
+    const a = Math.max(0, Math.abs(v.lean || 0) - 1.7 * dt);
+    v.lean = Math.sign(v.lean || 1) * a;
+    v.y = 0.3 * Math.sin(a);
+    if (a > 0) return;
+    v.fallen = false; v.raising = false; v.lean = 0; v.y = 0;
+    if (v.goWhenUp) { v.goWhenUp = false; goBack(v); }
   }
   const setThreat = (t) => { threat = t; };
 
@@ -718,6 +735,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   function update(dt, t, player, who = player) {
     crowdUniforms.uTime.value = t;
     updateReclaim(dt, who);
+    for (const v of vehicles) if (v.raising) raiseStep(v, dt);
     for (const w of walkers) {
       if (w.hidden) continue;                          // drawn as a vehicle rider instead
       if (w.ghat) {                                    // ghat folk (§52): stand on the steps; fall in → swim out → retch
@@ -789,7 +807,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     for (const v of vehicles) {
       let roll = 0;                                    // signed ground speed for the wheels
       if (v.driven || v.parked) {                      // drive.js writes x, z, yaw, fwd (and y on the ghat / in the river, §68)
-        v.g.position.set(v.x, v.y || 0, v.z);
+        v.g.position.set(v.x, (v.y || 0) + (v.lift || 0), v.z);   // lift: a dropped bike being stood up (§72)
         v.g.rotation.y = v.yaw;
         roll = v.driven ? v.fwd : 0;
         if (v.ob) { v.ob.x = v.x; v.ob.z = v.z; }
@@ -883,7 +901,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     if (fleet) fleet.flush();
     for (const V of Object.values(crowd)) V.flush();
   }
-  return { update, vehicles, walkers, crowd, crowdMaterial: mat, set ground(f) { ground = f; }, set cows(c) { cows = c; }, steal, alarm, knock, hurt, scare, hooks, borrowPassenger, board, release, setThreat, abandon, addPolice,
+  return { update, vehicles, walkers, crowd, crowdMaterial: mat, set ground(f) { ground = f; }, set cows(c) { cows = c; }, steal, alarm, knock, hurt, scare, hooks, borrowPassenger, board, release, setThreat, abandon, raise, addPolice,
     set onEvent(f) { onEvent = f; } };
 }
 
