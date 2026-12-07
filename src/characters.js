@@ -60,8 +60,9 @@ export class Avatar {
 
   /** speed in m/s; picks the clip and matches its playback rate so feet don't slide.
    *  swim = true in deep water: tread when still, breaststroke when moving (METHODS §28.4) */
-  update(dt, speed, swim = false) {
-    const want = swim && this.actions.swim ? (speed < 0.1 ? 'tread' : 'swim') : speed < 0.1 ? 'idle' : speed < 2.6 ? 'walk' : 'run';
+  update(dt, speed, swim = false, air = false) {
+    const want = air && this.actions.jump ? 'jump' : swim && this.actions.swim ? (speed < 0.1 ? 'tread' : 'swim') : speed < 0.1 ? 'idle' : speed < 2.6 ? 'walk' : 'run';
+    if (want === 'jump' || this.state === 'jump') { this.play(want, 0.12); this.actions[this.state].timeScale = 1; this.mixer.update(dt); return; }
     this.play(want);
     const a = this.actions[this.state];
     if (CLIP_SPEED[want]) a.timeScale = THREE.MathUtils.clamp(speed / CLIP_SPEED[want], 0.6, 1.8);

@@ -51,7 +51,11 @@ const CSS = `
 #hud .tox > div { height: 100%; width: 0; background: linear-gradient(90deg, #9ccc65, #827717); transition: width .25s; }
 #hud .toxlabel { font-size: 11px; letter-spacing: .12em; opacity: .8; margin-top: 3px; display: none; color: #c5e1a5; }
 #hud .grime { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(85,105,30,.65) 100%); }
-#hud .under { position: absolute; inset: 0; display: none; background: radial-gradient(ellipse at 50% 30%, rgba(78,92,52,.82), rgba(32,38,20,.96)); }
+#hud .under { position: absolute; inset: 0; display: none; overflow: hidden; background: radial-gradient(ellipse at 50% 20%, rgba(120,118,50,.18), rgba(28,30,10,.55) 85%); }
+#hud .under::before { content: ''; position: absolute; left: -20%; top: -30%; width: 140%; height: 120%; opacity: .5;
+  background: repeating-linear-gradient(100deg, transparent 0 60px, rgba(235,220,140,.10) 70px 95px, transparent 110px 170px);
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent 75%); mask-image: linear-gradient(to bottom, #000, transparent 75%); animation: shafts 7s ease-in-out infinite alternate; }
+@keyframes shafts { from { transform: translateX(-40px) skewX(-4deg); } to { transform: translateX(40px) skewX(4deg); } }
 @keyframes pop { 0% { transform: translateY(8px); opacity: 0; } 15% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(-34px); opacity: 0; } }
 `;
 

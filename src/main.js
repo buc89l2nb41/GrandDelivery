@@ -25,6 +25,8 @@ import { createKeymap, ACTIONS } from './keys.js';
 import { createTouch } from './touch.js';
 import { createGhost } from './ghost.js';
 import { createRiver } from './river.js';
+import { createWorldMap } from './worldmap.js';
+import { RIVER } from './world.js';
 
 // ---------- tunable look (defaults = current best match to the reference mood) ----------
 const params = {
@@ -281,7 +283,41 @@ applySettings(save.settings);
 // ---------- the river: swimming, contamination, ferry (METHODS §28) ----------
 let boatman = null;
 try { boatman = new Avatar(await loadCharacter('crowd_m2', setupMaterial)); } catch (e) { console.warn('boatman GLB failed', e); }
-const river = createRiver({ world, rig, drive, hud, game, audio, setupMaterial, avatar, boatman, isPaused: () => pause.open });
+const river = createRiver({ world, rig, drive, hud, game, audio, setupMaterial, hazeUniforms, avatar, boatman, isPaused: () => pause.open });
+// ---------- full-screen world map (METHODS §29.1) ----------
+const worldmap = createWorldMap({
+  renderer, scene, world, hazeUniforms, hide: [sky, dust],
+  labels: [
+    { x: -0.2, z: 62, text: '바자르 거리 · बाज़ार', big: true, rot: -Math.PI / 2 },
+    { x: LAYOUT.railX, z: -40, text: '철길', rot: -Math.PI / 2 },
+    { x: LAYOUT.railX, z: (RIVER.north + RIVER.south) / 2, text: '철교', rot: -Math.PI / 2 },
+    { x: -75, z: (RIVER.north + RIVER.south) / 2, text: '탐리 강 · तामरी नदी', big: true, color: '#cfe8d8' },
+    { x: -3, z: RIVER.north + 3, text: '가트 광장' },
+    { x: -24, z: RIVER.south - 3, text: '빨래터' },
+  ],
+  tints: [{ x0: -140, x1: 140, z0: RIVER.south, z1: RIVER.north, color: 'rgba(52,84,74,0.55)' }],
+  onToggle: (on) => { gui.domElement.style.visibility = on ? 'hidden' : ''; },
+  onWaypoint: (w) => hud.toast(w ? '웨이포인트를 찍었어요' : '웨이포인트를 지웠어요', 1.2),
+});
+window.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.code === 'KeyM' && !pause.open) { worldmap.set(!worldmap.open, mapData()); e.stopImmediatePropagation(); }
+  else if (e.code === 'Escape' && worldmap.open) { worldmap.set(false); e.stopImmediatePropagation(); }
+}, true);
+/** what both maps show: player, view yaw, markers, vehicles, route target */
+function mapData() {
+  const third = rig.mode === 'third';
+  return {
+    player: third ? rig.player.position : camera.position, yaw: third ? rig.camYaw : rig.yaw, layout: LAYOUT,
+    markers: [markerA.visible && { x: PICKUP.x, z: PICKUP.z, color: '#f2a23a', label: PICKUP.name }, markerB.visible && { x: game.drop.x, z: game.drop.z, color: '#4fc3f7', label: game.drop.name }, ...missions.mapMarkers()].filter(Boolean),
+    vehicles: life.vehicles, trainZ: train.position.z, trainLen: train.userData.length,
+    route: third ? objective() : null, near: drive.nearest(),
+  };
+}
+/** where the nav arrow points: the running job's target, the delivery ring, else the map waypoint */
+function objective() {
+  return missions.objective() || (markerA.visible ? { x: PICKUP.x, z: PICKUP.z, color: '#f2a23a' } : markerB.visible ? { x: game.drop.x, z: game.drop.z, color: '#4fc3f7' } : worldmap.waypoint);
+}
 const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT });
 life.onEvent = (type) => { if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2); };
 const keymap = createKeymap(save.settings, () => persist());
@@ -437,7 +473,8 @@ const baseFov = camera.fov;
 function frame() {
   timer.update();
   rig.pollPad(Math.min(timer.getDelta(), 0.1));
-  if (pause.open) {                       // frozen: keep showing the last frame under the menu
+  if (pause.open || worldmap.open) {      // frozen: keep showing the last frame under the menu / map
+    if (worldmap.open) worldmap.update(mapData());
     audio.engine(null); audio.horn(false);
     post.composer.render(0);
     requestAnimationFrame(frame);
@@ -458,7 +495,7 @@ function frame() {
   if (avatar) {
     if (drive.active) { avatar.play('ride', 0.2); avatar.actions.ride.timeScale = 1; avatar.mixer.update(dt); }
     else if (river.riding) { avatar.play('sit', 0.3); avatar.actions.sit.timeScale = 1; avatar.mixer.update(dt); }
-    else if (rig.player.visible) avatar.update(dt, rig.moveSpeed, river.swimming);
+    else if (rig.player.visible) avatar.update(dt, rig.moveSpeed, river.swimming, rig.airborne);
   }
   else {
     walkPhase += dt * rig.moveSpeed * 3.4;
@@ -506,20 +543,15 @@ function frame() {
   if (game.money !== lastMoney) { const d = game.money - lastMoney; hud.moneyPop(d); if (d > 0) audio.sfx('coin'); lastMoney = game.money; }
   // speedometer, objective arrow + minimap route
   hud.setSpeed(drive.active ? drive.speed * 3.6 : null, drive.speed / drive.max);
-  const obj = missions.objective() || (markerA.visible ? { x: PICKUP.x, z: PICKUP.z, color: '#f2a23a' } : markerB.visible ? { x: game.drop.x, z: game.drop.z, color: '#4fc3f7' } : null);
+  const obj = objective();
+  if (obj && obj === worldmap.waypoint && rig.mode === 'third' && Math.hypot(obj.x - rig.player.position.x, obj.z - rig.player.position.z) < 3) { worldmap.clearWaypoint(); hud.toast('웨이포인트 도착', 1.4); }
   if (obj && rig.mode === 'third') {
     const p = rig.player.position, cy = rig.camYaw, dx = obj.x - p.x, dz = obj.z - p.z;
     const ahead = -dx * Math.sin(cy) - dz * Math.cos(cy), right = dx * Math.cos(cy) - dz * Math.sin(cy);
     hud.setNav(Math.atan2(right, ahead), Math.hypot(dx, dz), obj.color);
   } else hud.setNav(null);
   hud.update(dt);
-  const pv = rig.mode === 'third' ? rig.player.position : camera.position;
-  hud.drawMap({
-    player: pv, yaw: rig.mode === 'third' ? rig.camYaw : rig.yaw, layout: LAYOUT,
-    markers: [markerA.visible && { x: PICKUP.x, z: PICKUP.z, color: '#f2a23a' }, markerB.visible && { x: game.drop.x, z: game.drop.z, color: '#4fc3f7' }, ...missions.mapMarkers()].filter(Boolean),
-    vehicles: life.vehicles, trainZ: train.position.z, trainLen: train.userData.length,
-    route: rig.mode === 'third' ? obj : null, near: drive.nearest(),
-  });
+  hud.drawMap(mapData());
   post.grade.uniforms.uTime.value = t;
   post.composer.render(dt);
   requestAnimationFrame(frame);
@@ -537,4 +569,4 @@ window.addEventListener('resize', () => {
 });
 
 // Debug/automation handle (used for look-dev from the agent's browser session)
-window.app = { avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river };
+window.app = { avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river, worldmap };

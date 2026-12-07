@@ -43,6 +43,8 @@ export class CameraRig {
     this.floorAt = () => 0;
     this.speeds = null;
     this.locked = false;
+    this.jumpReq = false;     // Space: consumed by the river/terrain update (river.js), which owns the height
+    this.airborne = false;
 
     let dragging = false, lx = 0, ly = 0;
     dom.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; dom.setPointerCapture(e.pointerId); });
@@ -58,6 +60,7 @@ export class CameraRig {
       if (e.target.tagName === 'INPUT') return;
       this.keys.add(e.code);
       if (e.code === 'KeyC') this.toggleMode();
+      if (e.code === 'Space' && !e.repeat && this.mode === 'third' && !this.drive && !this.locked) { this.jumpReq = true; e.preventDefault(); }
       if (PRESETS[e.key]) this.setPreset(e.key);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -128,7 +131,8 @@ export class CameraRig {
   }
 
   /** Standard-mapping gamepad: sticks/triggers are read as analog axes; buttons are turned into the same
-   *  key events the keyboard sends (A=F, X=G horn, Y=E, B=Shift, Back=X, Start=Esc, D-pad up = C, R3 = R). */
+   *  key events the keyboard sends (A=F, X=G horn, Y=E, B=Shift, Back=X, Start=Esc, D-pad up = C, R3 = R,
+   *  L3 = Space jump, D-pad down = M map). */
   pollPad(dt) {
     const gp = navigator.getGamepads ? [...navigator.getGamepads()].find((g) => g && g.connected) : null;
     if (!gp) { this.pad = null; return; }
@@ -141,7 +145,7 @@ export class CameraRig {
       if (this.mode === 'free') { this.yaw -= rx * 2.2 * dt; this.pitch = THREE.MathUtils.clamp(this.pitch - ry * 1.6 * dt, -1.5, 1.5); }
       else { this.camYaw -= rx * 2.6 * dt * this.sens; this.camPitch = THREE.MathUtils.clamp(this.camPitch - ry * 1.6 * dt, -0.9, 0.5); this.sinceDrag = 0; }
     }
-    const MAP = { 0: 'KeyF', 2: 'KeyG', 3: 'KeyE', 8: 'KeyX', 9: 'Escape', 12: 'KeyC', 11: 'KeyR' };
+    const MAP = { 0: 'KeyF', 2: 'KeyG', 3: 'KeyE', 8: 'KeyX', 9: 'Escape', 12: 'KeyC', 11: 'KeyR', 10: 'Space', 13: 'KeyM' };
     for (const [i, code] of Object.entries(MAP)) {
       const now = b(+i), was = !!this.padPrev[i];
       if (now !== was) emitKey(now ? 'keydown' : 'keyup', code);

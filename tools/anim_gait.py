@@ -8,7 +8,7 @@ where Rrest is the bone's rest orientation in armature space and D are the accum
 So the same code works for any MakeHuman body (any height/weight) and any bone roll.
 
 Clips: idle, walk (1.0 s), run (0.66 s), sit (chair), ride (motorbike), chat (gesturing idle),
-swim (breaststroke, 1.3 s) and tread (treading water, 2.0 s). The two water clips are authored with the body
+swim (breaststroke, 1.3 s), tread (treading water, 2.0 s) and jump (airborne pose, 0.6 s). The two water clips are authored with the body
 *upright*; the game tips the whole avatar forward about its hips (METHODS §28.4), so "arms overhead" here is
 "arms reaching forward" in the water and "thigh forward" is "knees drawn down under the body".
 All loops start == end so three.js LoopRepeat is seamless. Root stays static (in-place clips).
@@ -240,6 +240,19 @@ def pose_tread(rig, p):
     return D, Vector()
 
 
+def pose_jump(rig, p):
+    """airborne: knees tucked (lead leg higher), arms thrown up and out, slight forward lean; a small loop
+    of 0.6 s so a long fall does not freeze. The game blends into it for the time in the air (METHODS §29.2)."""
+    D = {}
+    w = math.sin(2 * math.pi * p)
+    legs(rig, D, "l", 64 + 4 * w, 100 + 6 * w, 14, out=8)
+    legs(rig, D, "r", 6 - 4 * w, 48 - 6 * w, -22, out=6)
+    D["pelvis"] = rig.twist(-6)
+    upper_body(rig, D, lean=8, twist=6, head_nod=-6,
+               arm={"l": (58 + 6 * w, 45, 38), "r": (-25 - 6 * w, 35, 30)})
+    return D, rig.U * 0.0
+
+
 CLIPS = {
     # name: (seconds, fn(rig, phase01, t_seconds))
     "idle": (7.5, lambda r, p, t: pose_idle(r, t)),
@@ -250,6 +263,7 @@ CLIPS = {
     "chat": (5.0, lambda r, p, t: pose_idle(r, t, chat=True)),
     "swim": (1.3, lambda r, p, t: pose_swim(r, p)),
     "tread": (2.0, lambda r, p, t: pose_tread(r, p)),
+    "jump": (0.6, lambda r, p, t: pose_jump(r, p)),
 }
 
 

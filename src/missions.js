@@ -327,7 +327,7 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
   /** minimap dots: start points while idle, the current target while a job runs */
   function mapMarkers() {
     if (active) { const tg = active.target(active); return tg ? [{ x: tg.x, z: tg.z, color: active.color }] : []; }
-    return cooldown > 0 ? [] : JOBS.map((J) => ({ x: J.at.x, z: J.at.z, color: J.color, ring: true }));
+    return cooldown > 0 ? [] : JOBS.map((J) => ({ x: J.at.x, z: J.at.z, color: J.color, ring: true, label: J.title }));
   }
 
   /** HUD hint near an idle start ring (with the record), or the retry offer after a failure */

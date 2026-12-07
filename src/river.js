@@ -17,7 +17,7 @@ export const flowAt = (z) => Math.max(0, Rv.flow * (1 - ((z - MID) / HALF) ** 2)
  *  normal (fading with distance so it does not alias), and streaky foam/scum patches, denser along the banks,
  *  are mixed into the murky olive-brown base colour and roughen the surface where they float. */
 function waterMaterial(uTime) {
-  const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.26, metalness: 0 });
+  const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.27, metalness: 0, side: THREE.DoubleSide });
   m.userData.patchKey = 'river-water';   // patchHaze builds the program cache key from this (else the program is shared)
   m.envMapIntensity = 0.28;
   m.userData.extraPatch = (shader) => {
@@ -33,6 +33,7 @@ vTz = normalize(normalMatrix * vec3(0.0, 0.0, 1.0));`);
 uniform float uTime;
 varying vec3 vRP; varying vec3 vTx; varying vec3 vTz;
 float rvFoam;
+float rvOil;
 float rvH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float rvN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(rvH(i), rvH(i + vec2(1.0, 0.0)), f.x), mix(rvH(i + vec2(0.0, 1.0)), rvH(i + vec2(1.0, 1.0)), f.x), f.y); }
@@ -41,8 +42,11 @@ float rvWave(vec2 p) {
   float s = rvFlow(p.y) * uTime;
   return rvN(p * vec2(0.9, 1.4) - vec2(s, 0.0)) * 0.5
        + rvN(p * vec2(2.3, 2.9) + vec2(-s * 1.3, uTime * 0.12)) * 0.3
-       + rvN(p * 5.1 + vec2(-s * 2.0, -uTime * 0.2)) * 0.2;
-}`)
+       + rvN(p * 5.1 + vec2(-s * 2.0, -uTime * 0.2)) * 0.2
+       + rvN(p * 12.7 + vec2(-s * 3.1, uTime * 0.55)) * 0.09;      // fine wind chop: sun glitter
+}
+// thin oil film: an interference palette that shifts with the film thickness and the view angle
+vec3 rvIrid(float t) { return 0.5 + 0.5 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + t)); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
   vec2 p = vRP.xz;
@@ -52,16 +56,34 @@ float rvWave(vec2 p) {
   float bank = exp(-min(abs(p.y - (${Rv.north.toFixed(1)})), abs(p.y - (${Rv.south.toFixed(1)}))) * 0.45);
   rvFoam = smoothstep(0.68, 0.86, streak * 0.6 + blot * 0.4);
   rvFoam = max(rvFoam, bank * smoothstep(0.45, 0.8, blot));
-  vec3 murk = mix(vec3(0.13, 0.15, 0.085), vec3(0.19, 0.17, 0.10), rvN(p * 0.12));
-  diffuseColor.rgb = mix(murk, vec3(0.58, 0.56, 0.47), rvFoam * 0.8);
+  // waterline foam where the ghat steps leave the water (the step whose top is just above the surface)
+  float gN = step(${Rv.ghat[0].toFixed(1)}, p.x) * step(p.x, ${Rv.ghat[1].toFixed(1)}) * exp(-abs(p.y - (${(Rv.north - 5 * Rv.tread).toFixed(2)})) * 2.2);
+  float gS = step(${Rv.farGhat[0].toFixed(1)}, p.x) * step(p.x, ${Rv.farGhat[1].toFixed(1)}) * exp(-abs(p.y - (${(Rv.south + 5 * Rv.tread).toFixed(2)})) * 2.2);
+  rvFoam = max(rvFoam, (gN + gS) * smoothstep(0.25, 0.65, rvN(p * vec2(2.5, 4.0) - vec2(uTime * 0.3, 0.0))));
+  // base: olive-grey with drifting brown silt plumes, browner and more opaque along the banks
+  vec2 adv = p - vec2(s * 0.7, 0.0);
+  float silt = smoothstep(0.35, 0.75, rvN(adv * 0.06) * 0.6 + rvN(adv * 0.19) * 0.4);
+  vec3 murk = mix(vec3(0.12, 0.14, 0.08), vec3(0.17, 0.16, 0.095), rvN(p * 0.12));
+  murk = mix(murk, vec3(0.21, 0.16, 0.09), max(silt * 0.7, bank * 0.6));
+  // scum dots: tiny pale specks riding the current (soap, fat, pollen)
+  float speck = step(0.93, rvH(floor(adv * 6.0))) * smoothstep(0.4, 0.8, blot);
+  // oil sheen patches
+  float oil = smoothstep(0.72, 0.9, rvN(adv * 0.21 + 11.0)) * (1.0 - rvFoam);
+  rvOil = oil;
+  diffuseColor.rgb = mix(murk, vec3(0.58, 0.56, 0.47), max(rvFoam * 0.8, speck * 0.6));
+  diffuseColor.rgb += rvIrid(rvN(p * 1.3 + 3.0) * 1.5 + dot(normalize(vViewPosition), vec3(0.0, 0.0, 1.0))) * oil * 0.07;
+  if (!gl_FrontFacing) diffuseColor.rgb = murk * 0.7;   // seen from below
 }`)
+      .replace('#include <opaque_fragment>', `outgoingLight = min(outgoingLight, vec3(1.35));   // sun glitter: sparkle, but no blown-out white column under bloom
+#include <opaque_fragment>`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.85, rvFoam);`)
+roughnessFactor = mix(roughnessFactor, 0.85, rvFoam);
+roughnessFactor = mix(roughnessFactor, 0.14, rvOil);       // oil film is glassy`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
   vec2 p = vRP.xz; float e = 0.07;
   float h0 = rvWave(p), hx = rvWave(p + vec2(e, 0.0)), hz = rvWave(p + vec2(0.0, e));
-  float k = 0.11 * (1.0 - rvFoam * 0.7) / (1.0 + length(vViewPosition) / 35.0);
+  float k = 0.13 * (1.0 - rvFoam * 0.7) * (1.0 - rvOil * 0.8) / (1.0 + length(vViewPosition) / 35.0);
   normal = normalize(normal - (normalize(vTx) * (hx - h0) + normalize(vTz) * (hz - h0)) / e * k);
 }`);
   };
@@ -111,7 +133,7 @@ function createRubbish(parent, setupMaterial) {
       // ~55 % gathers in the slack water along the banks (the street-side bank most), the rest anywhere
       const r = rnd();
       const z = r < 0.4 ? Rv.north - 0.3 - rnd() ** 2.5 * 8 : r < 0.55 ? Rv.south + 0.3 + rnd() ** 2.5 * 6 : Rv.south + 0.4 + rnd() * (Rv.north - Rv.south - 0.8);
-      items.push({ mesh, i, x: X0 + rnd() * (X1 - X0), z, yaw: rnd() * 6.28, spin: (rnd() - 0.5) * 0.4, ph: rnd() * 6.28, lift, k: 0.75 + rnd() * 0.5 });
+      items.push({ mesh, i, x: X0 + rnd() * (X1 - X0), z, yaw: rnd() * 6.28, spin: (rnd() - 0.5) * 0.4, ph: rnd() * 6.28, lift, k: 0.75 + rnd() * 0.5, sc: 0.7 + rnd() ** 2 * 1.1 });
       mesh.setColorAt(i, c.set(colours[Math.floor(rnd() * colours.length)]).multiplyScalar(0.8 + rnd() * 0.3));
     }
     parent.add(mesh);
@@ -137,11 +159,77 @@ function createRubbish(parent, setupMaterial) {
         const bob = Math.sin(t * 1.4 + it.ph) * 0.018;
         pos.set(it.x, Rv.water + it.lift + bob, it.z);
         q.setFromEuler(e.set(Math.sin(t * 1.1 + it.ph) * 0.12, it.yaw, Math.cos(t * 0.9 + it.ph) * 0.1));
-        it.mesh.setMatrixAt(it.i, m4.compose(pos, q, one));
+        it.mesh.setMatrixAt(it.i, m4.compose(pos, q, one.setScalar(it.sc)));
       }
       for (const m of meshes) m.instanceMatrix.needsUpdate = true;
     },
   };
+}
+
+// ------------------------------------------------------------------ rubbish mats along the banks
+/** The reference shows the slack water along a bank carpeted with thousands of bits of plastic. Thousands of
+ *  instances would be too many to animate, so the dense part is a painted decal: a canvas texture of ~7,000
+ *  small mostly pale plastic bits and brown scum blotches, densest at the bank edge and thinning out into the
+ *  river with a ragged edge, mapped onto a strip just above the water (alpha-tested) and scrolled slowly
+ *  with the bank current. The 3D rubbish floats over it, so up close it still has volume. */
+function trashMatTexture() {
+  const W = 2048, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  let seed = 99; const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const COL = ['#ebe8e0', '#e2e4e2', '#d8dde0', '#cfd8dc', '#f0ece4', '#a9c4d8', '#7fa3c4', '#d9a3b4', '#c98a5a', '#d88a3a', '#d8c690', '#a6b48e', '#7a6656', '#3a3836', '#bdb4a8'];
+  // ragged outer edge: the mat reaches out a different distance every few pixels (smooth random walk)
+  const reach = new Float32Array(W);
+  let v = 0.6;
+  for (let x = 0; x < W; x++) { v += (r() - 0.5) * 0.05; v = Math.min(0.95, Math.max(0.25, v * 0.995 + 0.6 * 0.005)); reach[x] = v; }
+  for (let x = 0; x < 64; x++) { const t = x / 64; reach[W - 64 + x] = reach[W - 64 + x] * (1 - t) + reach[x] * t; }   // seamless wrap
+  // scum blotches under the bits
+  for (let i = 0; i < 700; i++) {
+    const x = r() * W, y = r() ** 1.6 * H * reach[Math.floor(x)];
+    g.fillStyle = `rgba(${70 + r() * 40},${58 + r() * 30},${36 + r() * 20},${0.55 + r() * 0.35})`;
+    g.beginPath(); g.ellipse(x, y, 10 + r() * 40, 6 + r() * 18, r() * 3, 0, 7); g.fill();
+  }
+  for (let i = 0; i < 7000; i++) {
+    const x = r() * W, y = r() ** 1.35 * H * reach[Math.floor(x)];
+    const s = 3 + r() ** 2.2 * 15, col = COL[Math.floor(r() * COL.length)];
+    g.save(); g.translate(x, y); g.rotate(r() * 6.28);
+    g.fillStyle = col; g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 1;
+    const kind = r();
+    g.beginPath();
+    if (kind < 0.45) {                       // crumpled bag: jagged polygon
+      const n = 6 + Math.floor(r() * 4);
+      for (let k = 0; k < n; k++) { const a = (k / n) * 6.28, rr = s * (0.55 + r() * 0.5); g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr * 0.75); }
+      g.closePath();
+    } else if (kind < 0.7) g.rect(-s * 0.9, -s * 0.22, s * 1.8, s * 0.44);   // bottle / stick
+    else if (kind < 0.88) g.rect(-s * 0.5, -s * 0.35, s, s * 0.7);          // wrapper / foam
+    else g.ellipse(0, 0, s * 0.5, s * 0.4, 0, 0, 7);                          // cup, husk
+    g.fill(); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(-s * 0.3, -s * 0.2, s * 0.25, s * 0.12);   // a glint
+    g.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8;
+  t.flipY = false;                         // canvas row 0 (the dense edge) = v 0 = the bank
+  return t;
+}
+function createTrashMats(parent, setupMaterial) {
+  const tex = trashMatTexture();
+  const strips = [];
+  // [bank z, width outward (m), direction into the river, metres per texture repeat]
+  for (const [z0, w, dir, rep] of [[Rv.north, 9, -1, 20], [Rv.south, 6, 1, 20]]) {
+    const t = tex.clone(); t.needsUpdate = true; t.repeat.set(900 / rep, 1);
+    const m = new THREE.MeshStandardMaterial({ map: t, color: '#b3ada2', alphaTest: 0.5, roughness: 0.55, transparent: false, side: THREE.DoubleSide });
+    setupMaterial(m);
+    const geo = new THREE.PlaneGeometry(900, w).rotateX(-Math.PI / 2);
+    // UV v = 0 at the bank edge, 1 at the outer edge
+    const uv = geo.attributes.uv, pos = geo.attributes.position;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, dir < 0 ? (pos.getZ(i) > 0 ? 0 : 1) : (pos.getZ(i) < 0 ? 0 : 1));
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.position.set(0, Rv.water + 0.012, z0 + dir * w / 2);
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    strips.push({ tex: t, rep, speed: flowAt(z0 + dir * w * 0.4) });
+  }
+  return { update(dt) { for (const s of strips) s.tex.offset.x -= (s.speed * dt) / s.rep; } };
 }
 
 // ------------------------------------------------------------------ boats, pumps, ripples
@@ -205,7 +293,7 @@ function createRipples(parent) {
 }
 
 // ------------------------------------------------------------------ the module
-export function createRiver({ world, rig, drive, hud, game, audio, setupMaterial, avatar = null, boatman = null, isPaused = () => false }) {
+export function createRiver({ world, rig, drive, hud, game, audio, setupMaterial, hazeUniforms = null, avatar = null, boatman = null, isPaused = () => false }) {
   const uTime = { value: 0 };
   const group = new THREE.Group(); group.name = 'river';
   world.add(group);
@@ -217,6 +305,7 @@ export function createRiver({ world, rig, drive, hud, game, audio, setupMaterial
   group.add(water);
 
   const rubbish = createRubbish(group, setupMaterial);
+  const mats = createTrashMats(group, setupMaterial);
   const ripples = createRipples(group);
 
   // hand pumps: one on the ghat plaza, one on the far bank (E: wash the river off)
@@ -248,7 +337,7 @@ export function createRiver({ world, rig, drive, hud, game, audio, setupMaterial
   const SEAT = new THREE.Vector3(0, 0.0, 0.7);
 
   // swimmer state
-  const st = { swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
+  const st = { under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
   game.toxic = game.toxic || 0;
   rig.bounds = (z) => (z < Rv.plaza - 0.6 ? [Rv.xMin, Rv.xMax] : [-5.5, 10.8]);
   rig.floorAt = (x, z) => groundAt(x, z);
@@ -341,6 +430,26 @@ export function createRiver({ world, rig, drive, hud, game, audio, setupMaterial
     }
   }
 
+  /** Under the surface the shared haze (atmosphere.js) is swapped for a dense, uniform olive-yellow murk:
+   *  every patched material then fades out within a few metres, which is what makes the reference's
+   *  underwater shots read (silhouettes at 2-4 m, nothing beyond). The HUD adds light shafts on top. */
+  function underwater(on) {
+    if (on === st.under) return;
+    st.under = on;
+    hud.setUnderwater(on);
+    if (!hazeUniforms) return;
+    const H = hazeUniforms;
+    if (on) {
+      st.haze = { c: H.uFogColor.value.clone(), sc: H.uSunFogColor.value.clone(), d: H.uFogDensity.value, b: H.uFogBase.value, m: H.uMieStrength.value, x: H.uFogMax.value, i: H.uFogIntensity.value };
+      H.uFogColor.value.set('#7d7530'); H.uSunFogColor.value.set('#4a4616');
+      H.uFogDensity.value = 0; H.uFogBase.value = 0.5; H.uMieStrength.value = 0.15; H.uFogMax.value = 1; H.uFogIntensity.value = 0.72;
+    } else if (st.haze) {
+      const s = st.haze;
+      H.uFogColor.value.copy(s.c); H.uSunFogColor.value.copy(s.sc);
+      H.uFogDensity.value = s.d; H.uFogBase.value = s.b; H.uMieStrength.value = s.m; H.uFogMax.value = s.x; H.uFogIntensity.value = s.i;
+    }
+  }
+
   function pre() { st.prevX = P().x; st.prevZ = P().z; }
 
   function update(dt, t, camera) {
@@ -350,14 +459,16 @@ export function createRiver({ world, rig, drive, hud, game, audio, setupMaterial
     const near = camera.position.z < -60;
     if (near) {
       rubbish.update(dt, t, playing && st.wet ? p : null);
+      mats.update(dt);
       ripples.update(dt);
     }
     // moored boats bob
     for (const o of group.children) if (o.userData.ph !== undefined) o.position.y = Rv.water - 0.28 + Math.sin(t * 1.2 + o.userData.ph) * 0.025;
     updateFerry(dt, t);
-    hud.setUnderwater(camera.position.y < Rv.water - 0.03 && camera.position.z < Rv.north && camera.position.z > Rv.south);
+    underwater(camera.position.y < Rv.water - 0.03 && camera.position.z < Rv.north && camera.position.z > Rv.south);
 
     if (!playing || ferry.rider) {
+      rig.jumpReq = false; rig.airborne = false; st.air = false; st.vy = 0;
       if (!ferry.rider) { st.swim = false; st.wet = false; rig.speeds = null; if (avatar) { avatar.root.rotation.x = 0; avatar.root.position.set(0, 0, 0); } }
       toxicTick(dt, false);
       return;
@@ -387,13 +498,25 @@ export function createRiver({ world, rig, drive, hud, game, audio, setupMaterial
     const moving = rig.moveSpeed > 0.1;
     st.blend += ((moving ? 1 : 0) - st.blend) * Math.min(1, dt * 3);
     const target = deep ? Rv.water - THREE.MathUtils.lerp(1.5, 1.12, st.blend) : g;
-    if (p.y > target + 0.05) {                       // falling (walked off the embankment)
+    // jump (METHODS §29.2): only from firm footing (not swimming, not in waist-deep water), 4.6 m/s up
+    // = about 1.1 m of air and 0.95 s aloft; jumping off the ghat or the wall ends in the river
+    if (rig.jumpReq) {
+      rig.jumpReq = false;
+      if (!st.swim && !st.wet && st.vy === 0 && p.y <= g + 0.08) { st.vy = 4.6; st.air = true; audio.sfx('jump'); }
+    }
+    if (st.vy > 0 || p.y > target + 0.05) {          // in the air: jumped, or walked off the embankment
       st.vy -= 9.8 * dt;
-      p.y = Math.max(target, p.y + st.vy * dt);
+      p.y += st.vy * dt;
+      if (p.y <= target) {
+        if (!deep && st.vy < -2.5) { audio.sfx('land'); if (st.vy < -9) { game.health -= Math.round((-st.vy - 9) * 6); hud.hit(); } }
+        p.y = target; st.vy = 0;
+      }
+      st.air = st.vy !== 0 && p.y > Rv.water - 0.3;
     } else {
       p.y += (target - p.y) * Math.min(1, dt * 6);
-      st.vy = 0;
+      st.vy = 0; st.air = false;
     }
+    rig.airborne = st.air;
     st.floor = Math.min(g, p.y + 0.05);
     const wasWet = st.wet;
     st.wet = p.y < Rv.water - 0.45;
