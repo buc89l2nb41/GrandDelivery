@@ -359,13 +359,42 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     if (on) {
       st.haze = { c: H.uFogColor.value.clone(), sc: H.uSunFogColor.value.clone(), d: H.uFogDensity.value, b: H.uFogBase.value, m: H.uMieStrength.value, x: H.uFogMax.value, i: H.uFogIntensity.value };
       H.uFogColor.value.set('#7d7530'); H.uSunFogColor.value.set('#4a4616');
-      H.uFogDensity.value = 0; H.uFogBase.value = 0.5; H.uMieStrength.value = 0.15; H.uFogMax.value = 1; H.uFogIntensity.value = 0.72;
+      H.uFogDensity.value = 0; H.uFogBase.value = 0.68; H.uMieStrength.value = 0.15; H.uFogMax.value = 1; H.uFogIntensity.value = 0.72;
     } else if (st.haze) {
       const s = st.haze;
       H.uFogColor.value.copy(s.c); H.uSunFogColor.value.copy(s.sc);
       H.uFogDensity.value = s.d; H.uFogBase.value = s.b; H.uMieStrength.value = s.m; H.uFogMax.value = s.x; H.uFogIntensity.value = s.i;
     }
   }
+
+  /** suspended silt (METHODS §31.1): a few thousand soft motes in an 8 m box that follows the camera (positions
+   *  wrap around it), drifting with the current and sinking slowly. Only shown under the surface: they are what
+   *  makes murky water read as a volume rather than a coloured fog. */
+  const motes = (() => {
+    const N = 2600, B = 8, base = new Float32Array(N * 3), pos = new Float32Array(N * 3), r = () => Math.random();
+    for (let i = 0; i < N * 3; i++) base[i] = r() * B;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d');
+    const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+    const mat = new THREE.PointsMaterial({ map: new THREE.CanvasTexture(c), color: '#c9bc7a', size: 0.035, transparent: true, opacity: 0.6, depthWrite: false, fog: false });
+    const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.visible = false; pts.renderOrder = 2;
+    group.add(pts);
+    return {
+      update(t, cam) {
+        pts.visible = st.under;
+        if (!st.under) return;
+        const dx = flowAt(cam.z) * t, dy = -0.03 * t;
+        for (let i = 0; i < N; i++) {
+          const o = i * 3, w = (v, c0) => ((((v - c0 + B / 2) % B) + B) % B) + c0 - B / 2;
+          pos[o] = w(base[o] + dx + Math.sin(t * 0.3 + i) * 0.15, cam.x);
+          pos[o + 1] = Math.min(Rv.water - 0.05, w(base[o + 1] + dy, cam.y));
+          pos[o + 2] = w(base[o + 2] + Math.cos(t * 0.27 + i * 1.7) * 0.15, cam.z);
+        }
+        geo.attributes.position.needsUpdate = true;
+      },
+    };
+  })();
 
   function pre() { st.prevX = P().x; st.prevZ = P().z; }
 
@@ -383,6 +412,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     for (const o of group.children) if (o.userData.ph !== undefined) o.position.y = Rv.water - 0.28 + Math.sin(t * 1.2 + o.userData.ph) * 0.025;
     updateFerry(dt, t);
     underwater(camera.position.y < Rv.water - 0.03 && camera.position.z < Rv.north && camera.position.z > Rv.south);
+    motes.update(t, camera.position);
 
     if (!playing || ferry.rider) {
       rig.jumpReq = false; rig.airborne = false; st.air = false; st.vy = 0;

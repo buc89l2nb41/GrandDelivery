@@ -401,7 +401,7 @@ export function createSunken(parent, setupMaterial) {
       pos.set(x, g + (K.lift ?? 0) * s - 0.01, z);
       q.setFromEuler(e.set((rnd() - 0.5) * 0.3, rnd() * 6.28, (rnd() - 0.5) * 0.3));
       mesh.setMatrixAt(i, m4.compose(pos, q, sc.set(s, s, s)));
-      mesh.setColorAt(i, c.set(K.colours[Math.floor(rnd() * K.colours.length)]).lerp(silt, 0.15 + rnd() * 0.35));
+      mesh.setColorAt(i, c.set(K.colours[Math.floor(rnd() * K.colours.length)]).lerp(silt, 0.35 + rnd() * 0.3));
     }
     parent.add(mesh);
   }
