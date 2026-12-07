@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "game", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--prefix", "D:/Claude/GrandDelivery/game"], "port": 5188 }
+    { "name": "game", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--prefix", "D:/Claude/GrandDelivery/game"], "port": 5188 },
+    { "name": "prod-preview", "runtimeExecutable": "npm", "runtimeArgs": ["run", "preview", "--prefix", "D:/Claude/GrandDelivery/game", "--", "--port", "4173", "--strictPort"], "port": 4173 }
   ]
 }

@@ -2433,3 +2433,23 @@ npm run vehicles:compress   # node tools/build_vehicles.mjs assets_src/vehicles 
   - 기차 위 사람 154명이 만들어졌습니다.
   - 기차를 세우고 옆에서 올려다보니 지붕 가장자리에 사람들이 걸터앉아 다리를 늘어뜨리고 있었습니다.
   - 콘솔 오류는 없었습니다.
+
+## 81. Vercel 배포 (사용자 요청 "이거 vercel에 올릴건데 vercel에서도 틀어지도록 해줘")
+- **무엇:** GitHub 저장소(GrandDelivery)를 Vercel에 연결하면 바로 빌드되고 실행되도록 설정했습니다. 서버 코드 없이 정적 Vite 빌드만 올라갑니다.
+- **왜:** 개발 서버(`vite`)에서만 확인해 왔습니다. 그래서 배포 빌드에서 경로나 디코더 파일이 빠지지 않는지 확인하고, Vercel 설정을 저장소에 넣어 둘 필요가 있었습니다.
+- **어떻게:**
+  - **`vercel.json`:** 아래 항목을 설정했습니다.
+    - 프레임워크 `vite`
+    - 설치 `npm ci`, 빌드 `npm run build`, 출력 `dist`
+    - 캐시 헤더: 해시가 붙은 `/assets/*`는 1년 immutable입니다. 해시가 없는 `public/` 자산 폴더(`chars`, `models`, `vehicles`, `tex`, `hdri`, `basis`)는 하루 동안 캐시하고, 그 뒤 일주일 동안은 stale-while-revalidate로 내보냅니다.
+  - **`package.json`:** `engines.node >=20.19`를 넣었습니다. Vite 8이 요구하는 버전입니다.
+  - **`index.html`:** 탭 제목을 `GrandDelivery`로 바꿨습니다.
+  - **경로:** 모든 자산은 루트 절대경로(`/chars/…`, `/tex/…`, `/basis/`)로 `public/`에서 읽습니다. 그래서 Vercel 루트 도메인에서 그대로 동작합니다. KTX2 트랜스코더(`public/basis`)도 저장소 안에 있어서 외부 CDN이 필요 없습니다.
+- **주의:**
+  - Vercel 프로젝트의 Root Directory는 저장소 루트로 둡니다. 저장소 루트가 이 `game` 폴더입니다.
+  - 하위 경로(예: `/game/`)에 배포하려면 `vite.config.js`의 `base`를 바꿔야 합니다. 이때 코드의 `/chars/…` 같은 절대경로도 `import.meta.env.BASE_URL` 기준으로 바꿔야 합니다.
+  - `public/` 자산을 바꿔도 파일 이름은 그대로입니다. 그래서 바꾼 뒤 최대 하루 동안은 옛 파일이 보일 수 있습니다.
+- **검증:** `npm run build` 후 `vite preview`(포트 4173)로 배포 빌드를 띄워 확인했습니다.
+  - 게임이 끝까지 로드되었습니다. 군중, 소, 차량, 텍스처, HDRI, basis wasm 요청이 모두 200이었습니다.
+  - 콘솔 오류는 없었습니다.
+  - `npm ci --dry-run`으로 lock 파일이 정상인지 확인했습니다.
