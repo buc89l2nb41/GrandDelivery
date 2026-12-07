@@ -19,8 +19,28 @@ const CSS = `
 #hud .stats { position: absolute; right: 18px; top: 18px; text-align: right; }
 #hud .money { font-size: 30px; font-weight: 800; color: #ffe3a3; text-shadow: 0 2px 8px rgba(0,0,0,.5); font-variant-numeric: tabular-nums; }
 #hud .money small { font-size: 18px; margin-right: 2px; color: #f2a23a; }
-#hud .bar { width: 220px; height: 12px; border-radius: 7px; background: rgba(0,0,0,.45); overflow: hidden; margin: 6px 0 0 auto; border: 1px solid rgba(255,255,255,.25); }
-#hud .bar > div { height: 100%; width: 100%; background: linear-gradient(90deg, #e2463c, #f2a23a); transition: width .25s; }
+#hud .bar { position: relative; width: 220px; height: 12px; border-radius: 7px; background: rgba(0,0,0,.45); overflow: hidden; margin: 6px 0 0 auto; border: 1px solid rgba(255,255,255,.25); }
+#hud .bar > div { position: relative; height: 100%; width: 100%; background: linear-gradient(90deg, #e2463c, #f2a23a); transition: width .12s; }
+/* hit feedback on the health bar (METHODS §38) */
+#hud .bar > .lag { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: #fff3d6; transition: width .5s cubic-bezier(.4,0,.6,1); }
+#hud .bar > .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+#hud .bar.hurt > .flash { animation: hpflash .35s ease-out; }
+#hud .bar.hurt { animation: hpshake .32s cubic-bezier(.36,.07,.19,.97); border-color: #ff6a55; box-shadow: 0 0 14px rgba(255,70,50,.75); }
+#hud .bar.low { border-color: #ff4a3a; animation: hplow .9s ease-in-out infinite; }
+#hud .bar.low.hurt { animation: hpshake .32s cubic-bezier(.36,.07,.19,.97); }
+#hud .barlabel.low { color: #ff7a66; opacity: 1; animation: hplowtxt .9s ease-in-out infinite; }
+#hud .dmg { position: absolute; right: 228px; top: 38px; font-size: 22px; font-weight: 900; color: #ff5040; pointer-events: none; white-space: nowrap;
+  text-shadow: 0 0 6px rgba(0,0,0,.8), 0 2px 0 #4a0a05; animation: dmgfly .95s cubic-bezier(.2,.8,.3,1) forwards; }
+#hud .dmg.big { font-size: 30px; color: #ff2d1f; }
+#hud .dmg.tox { color: #a8c94a; font-size: 18px; text-shadow: 0 0 6px rgba(0,0,0,.8); }
+#hud .lowvig { position: absolute; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 220px rgba(150,0,0,.6); animation: hplowvig .9s ease-in-out infinite; }
+@keyframes hpflash { 0% { opacity: .85; } 100% { opacity: 0; } }
+@keyframes hpshake { 10%, 90% { transform: translateX(-2px); } 20%, 80% { transform: translateX(4px); } 30%, 50%, 70% { transform: translateX(-6px); } 40%, 60% { transform: translateX(6px); } }
+@keyframes hplow { 0%, 100% { box-shadow: 0 0 4px rgba(255,40,30,.3); } 50% { box-shadow: 0 0 16px rgba(255,40,30,.95); } }
+@keyframes hplowtxt { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@keyframes hplowvig { 0%, 100% { opacity: calc(var(--low, 0) * .35); } 50% { opacity: var(--low, 0); } }
+@keyframes dmgfly { 0% { transform: translate(14px, 4px) scale(1.6); opacity: 0; } 12% { transform: translate(0, 0) scale(1); opacity: 1; }
+  100% { transform: translate(-26px, -34px) scale(.9); opacity: 0; } }
 #hud .barlabel { font-size: 11px; letter-spacing: .12em; opacity: .8; margin-top: 4px; }
 #hud .map { position: absolute; left: 22px; bottom: 22px; width: 190px; height: 190px; border-radius: 50%; overflow: hidden;
   border: 3px solid rgba(242,162,58,.9); box-shadow: 0 6px 24px rgba(0,0,0,.35), inset 0 0 0 2px rgba(0,0,0,.4); background: #2b2722; }
@@ -73,15 +93,16 @@ export function createHUD() {
   const lens = document.createElement('div'); lens.className = 'lens'; document.body.appendChild(lens);
   root.innerHTML = `
     <div class="mission"><div class="tag">DELIVERY · डिलीवरी</div><div class="title"></div><div class="hi"></div><ul></ul><div class="timer"></div></div>
-    <div class="stats"><div class="money"><small>₹</small><span>0</span></div><div class="bar"><div></div></div><div class="barlabel">HEALTH</div><div class="tox"><div></div></div><div class="toxlabel">오염 · CONTAMINATION</div><div class="heat"></div></div>
+    <div class="stats"><div class="money"><small>₹</small><span>0</span></div><div class="bar"><i class="lag"></i><div></div><i class="flash"></i></div><div class="barlabel">HEALTH</div><div class="tox"><div></div></div><div class="toxlabel">오염 · CONTAMINATION</div><div class="heat"></div></div>
     <div class="map"><canvas width="380" height="380"></canvas></div>
-    <div class="under"></div><div class="grime"></div><div class="toast"></div><div class="hint"></div><div class="hit"></div>
+    <div class="under"></div><div class="grime"></div><div class="toast"></div><div class="hint"></div><div class="hit"></div><div class="lowvig"></div>
     <div class="speedo"><b>0</b><span>KM/H</span></div><div class="nav"><i></i><span></span></div><div class="pops"></div>`;
   document.body.appendChild(root);
   const q = (s) => root.querySelector(s);
   const mapCtx = q('.map canvas').getContext('2d');
   let toastTimer = 0, moneyShown = 0, moneyTarget = 0, lastMission = '';
 
+  const hp = { v: null, pool: 0, stack: 0, lagT: 0, hurtT: 0 };   // health-bar hit feedback state (§38)
   return {
     // tag/colour let side jobs (missions.js) reuse the card; only touches the DOM when something changed
     setMission(title, hi, steps, activeIdx, tag = 'DELIVERY · डिलीवरी', color = '#f2a23a') {
@@ -96,7 +117,44 @@ export function createHUD() {
       q('.mission ul').innerHTML = steps.map((s, i) => `<li class="${i < activeIdx ? 'done' : i === activeIdx ? 'active' : ''}">${s}</li>`).join('');
     },
     setTimer(text) { q('.mission .timer').textContent = text; },
-    setHealth(h) { q('.bar > div').style.width = `${Math.max(0, h)}%`; },
+    /** health 0..100, called every frame. A drop also plays the hit feedback (METHODS §38): the bar flashes and
+     *  shakes, a pale "lost" chunk lingers behind the fill and drains after 0.4 s, and a red damage number pops
+     *  out beside the bar. Slow drains (river contamination, a fraction per frame) are pooled and shown as a
+     *  small green number every 3 points. Under 30 the bar, its label and a red vignette pulse like a heartbeat. */
+    setHealth(h) {
+      h = Math.max(0, Math.min(100, h));
+      const bar = q('.bar'), fill = q('.bar > div'), lag = q('.bar > .lag');
+      const prev = hp.v; hp.v = h;
+      fill.style.width = `${h}%`;
+      if (prev === null || h >= prev) {                 // first call / healing: the lost chunk follows at once
+        if (prev === null || h > prev) { clearTimeout(hp.lagT); lag.style.transition = 'none'; lag.style.width = `${h}%`; }
+      } else {
+        const d = prev - h;
+        if (d >= 0.9) {                                 // a blow
+          bar.classList.remove('hurt'); void bar.offsetWidth; bar.classList.add('hurt');
+          clearTimeout(hp.hurtT); hp.hurtT = setTimeout(() => bar.classList.remove('hurt'), 360);
+          this.damage(d, d >= 12 ? 'big' : '');
+          clearTimeout(hp.lagT);
+          hp.lagT = setTimeout(() => { lag.style.transition = ''; lag.style.width = `${hp.v}%`; }, 420);
+        } else {                                        // a slow drain
+          hp.pool += d;
+          if (hp.pool >= 3) { this.damage(hp.pool, 'tox'); hp.pool = 0; }
+          lag.style.transition = 'none'; lag.style.width = `${h}%`;
+        }
+      }
+      const low = h < 30 && h > 0;
+      bar.classList.toggle('low', low); q('.barlabel').classList.toggle('low', low);
+      q('.lowvig').style.setProperty('--low', low ? (0.35 + 0.65 * (1 - h / 30)).toFixed(2) : '0');
+    },
+    /** a floating "−n" next to the health bar */
+    damage(n, kind = '') {
+      const el = document.createElement('div');
+      el.className = 'dmg ' + kind;
+      el.textContent = `−${Math.round(n)}`;
+      el.style.top = `${36 + (hp.stack++ % 3) * 7}px`;
+      q('.stats').appendChild(el);
+      setTimeout(() => el.remove(), 1000);
+    },
     setMoney(m) { moneyTarget = m; },
     /** river contamination 0..100 (METHODS §28.5): a second bar under health + a sickly green vignette */
     setToxic(v) {
