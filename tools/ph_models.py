@@ -1,5 +1,5 @@
 import json, os, sys, urllib.request
-op = urllib.request.build_opener(); op.addheaders = [('User-Agent', 'hero-scene-asset-fetch/0.1')]; urllib.request.install_opener(op)
+op = urllib.request.build_opener(); op.addheaders = [('User-Agent', 'game-asset-fetch/0.1')]; urllib.request.install_opener(op)
 out = sys.argv[1]
 ids = sys.argv[2:]
 for i in ids:

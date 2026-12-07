@@ -1,7 +1,7 @@
 """
 bl_human.py — build a game-ready, rigged, animated human with MPFB2 (MakeHuman for Blender), headless.
 
-Run (from hero-scene/):
+Run (from game/):
   set BLENDER_USER_RESOURCES=D:/Claude/GTAIndia/_blender_user
   blender -b -P tools/bl_human.py -- tools/chars/player_m.json
 
