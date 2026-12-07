@@ -10,6 +10,14 @@ export const PRESETS = {
   4: { pos: [-55, 48, 80], yaw: -0.75, pitch: -0.5 },      // overview
 };
 
+// character camera views, cycled with V (METHODS §45). dist: boom length on foot, side: over-the-shoulder offset
+// to the right, h: pivot height, car: boom scale in a vehicle. The rig eases between them (no jump cut).
+export const VIEWS = [
+  { name: '기본', dist: 4.2, side: 0.6, h: 1.6, car: 1 },
+  { name: '어깨 너머 (근접)', dist: 2.4, side: 0.5, h: 1.78, car: 0.75 },
+  { name: '멀리', dist: 7.2, side: 0, h: 1.9, car: 1.45 },
+];
+
 export class CameraRig {
   constructor(camera, dom, playerParent, playerVisual = null) {
     this.camera = camera;
@@ -31,6 +39,8 @@ export class CameraRig {
     this.player.visible = false;
     playerParent.add(this.player);
     this.camYaw = 0; this.camPitch = -0.12;
+    this.view = 0;            // VIEWS index; vd/vs/vh/vc follow it smoothly
+    const V0 = VIEWS[0]; this.vd = V0.dist; this.vs = V0.side; this.vh = V0.h; this.vc = V0.car;
     this.sens = 1;            // mouse sensitivity (pause menu)
     this.pad = null;          // analog input from a gamepad, refreshed by pollPad() (METHODS §24.6)
     this.padPrev = [];
@@ -93,9 +103,7 @@ export class CameraRig {
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT') return;
       this.keys.add(e.code);
-      if (e.code === 'KeyC') this.toggleMode();
       if (e.code === 'Space' && !e.repeat && this.mode === 'third' && !this.drive && !this.locked) { this.jumpReq = true; e.preventDefault(); }
-      if (PRESETS[e.key]) this.setPreset(e.key);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
@@ -136,6 +144,13 @@ export class CameraRig {
     }
   }
 
+  /** V: next character camera view; returns its name (main.js toasts it) */
+  cycleView() {
+    this.view = (this.view + 1) % VIEWS.length;
+    return VIEWS[this.view].name;
+  }
+
+  /** the free camera (fly-through, presets 1–4) was dropped from play in §45; kept only for tools/debugging */
   toggleMode() {
     if (this.drive) return;   // get out of the vehicle first (F)
     if (this.mode === 'free') {
@@ -207,7 +222,7 @@ export class CameraRig {
       if (this.mode === 'free') { this.yaw -= rx * 2.2 * dt; this.pitch = THREE.MathUtils.clamp(this.pitch - ry * 1.6 * dt, -1.5, 1.5); }
       else { this.camYaw -= rx * 2.6 * dt * this.sens; this.camPitch = THREE.MathUtils.clamp(this.camPitch - ry * 1.6 * dt, -0.9, 0.5); this.sinceDrag = 0; }
     }
-    const MAP = { 0: 'KeyF', 2: 'KeyG', 3: 'KeyE', 5: 'KeyV', 8: 'KeyX', 9: 'Escape', 12: 'KeyC', 11: 'KeyR', 10: 'Space', 13: 'KeyM' };
+    const MAP = { 0: 'KeyF', 2: 'KeyG', 3: 'KeyE', 5: 'KeyQ', 8: 'KeyX', 9: 'Escape', 12: 'KeyV', 11: 'KeyR', 10: 'Space', 13: 'KeyM' };   // RB attack, d-pad up view
     for (const [i, code] of Object.entries(MAP)) {
       const now = b(+i), was = !!this.padPrev[i];
       if (now !== was) emitKey(now ? 'keydown' : 'keyup', code);
@@ -223,6 +238,10 @@ export class CameraRig {
       if (k) { this.camYaw -= k * 2.4 * this.sens * dt; this.sinceDrag = 0; }
     }
     const a = this.axis();
+    { // ease towards the chosen view
+      const V = VIEWS[this.view], k = Math.min(1, dt * 6);
+      this.vd += (V.dist - this.vd) * k; this.vs += (V.side - this.vs) * k; this.vh += (V.h - this.vh) * k; this.vc += (V.car - this.vc) * k;
+    }
     if (this.mode === 'free') {
       const sp = this.speed * (a.fast ? 4 : 1) * dt;
       const fwd = new THREE.Vector3(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch));
@@ -240,7 +259,7 @@ export class CameraRig {
         this.camYaw += d * Math.min(1, dt * 2.5);
         this.camPitch += (-0.16 - this.camPitch) * Math.min(1, dt * 2);
       }
-      const dist = v.kind === 'auto' ? 6.2 : 5.0;
+      const dist = (v.kind === 'auto' ? 6.2 : 5.0) * this.vc;
       const pivot = new THREE.Vector3(v.x, 1.7, v.z);
       const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch));
       this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, dist, dt));
@@ -265,12 +284,12 @@ export class CameraRig {
         d = Math.atan2(Math.sin(d), Math.cos(d));
         this.player.rotation.y += d * Math.min(1, dt * 10);
       }
-      const right2 = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).multiplyScalar(0.6); // over-the-shoulder
-      const pivot = this.player.position.clone().add(new THREE.Vector3(0, 1.6, 0)).add(right2);
+      const right2 = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).multiplyScalar(this.vs); // over-the-shoulder
+      const pivot = this.player.position.clone().add(new THREE.Vector3(0, this.vh, 0)).add(right2);
       const bx = this.bounds(pivot.z);
       pivot.x = THREE.MathUtils.clamp(pivot.x, bx[0], bx[1] + 1);
       const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch));
-      this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, 4.2, dt));
+      this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, this.vd, dt));
       this.camera.position.y = Math.max(this.floorAt(this.camera.position.x, this.camera.position.z) + 0.4, this.camera.position.y);
       this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
     }

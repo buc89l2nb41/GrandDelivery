@@ -6,8 +6,8 @@
 export const ACTIONS = [
   ['forward', 'KeyW', '앞으로 / 가속'], ['back', 'KeyS', '뒤로 / 브레이크'], ['left', 'KeyA', '왼쪽'], ['right', 'KeyD', '오른쪽'],
   ['run', 'ShiftLeft', '달리기'], ['vehicle', 'KeyF', '차량 타기·내리기'], ['horn', 'KeyG', '경적'], ['use', 'KeyE', '상호작용 (차이·소·배·펌프)'],
-  ['abandon', 'KeyX', '미션 포기'], ['retry', 'KeyR', '다시 도전'], ['camera', 'KeyC', '자유/3인칭 카메라'],
-  ['jump', 'Space', '점프'], ['map', 'KeyM', '전체 지도'], ['attack', 'KeyV', '때리기 (마우스 클릭도 가능)'],
+  ['abandon', 'KeyX', '미션 포기'], ['retry', 'KeyR', '다시 도전'], ['camera', 'KeyV', '카메라 시점 바꾸기 (기본·근접·멀리)'],
+  ['jump', 'Space', '점프'], ['map', 'KeyM', '전체 지도'], ['attack', 'KeyQ', '때리기 (마우스 클릭이 기본)'],
 ];
 const DEFAULT = Object.fromEntries(ACTIONS.map(([a, c]) => [a, c]));
 
@@ -19,6 +19,13 @@ export function emitKey(type, code) {
 }
 
 export function createKeymap(settings, onChange = () => {}) {
+  // §45: V became the camera view key (was attack; the camera was C). A save from before keeps those old
+  // defaults as explicit bindings, which would now clash: forget them once.
+  if (settings.keys && !settings.keysV2) {
+    if (settings.keys.attack === 'KeyV') delete settings.keys.attack;
+    if (settings.keys.camera === 'KeyC') delete settings.keys.camera;
+  }
+  settings.keysV2 = true;
   settings.keys = { ...DEFAULT, ...(settings.keys || {}) };
   let capture = null;                         // { action, resolve } while waiting for a key in the menu
   let phys2def = new Map(), swallowed = new Set();

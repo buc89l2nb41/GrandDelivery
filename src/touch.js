@@ -38,8 +38,8 @@ export function createTouch(rig, force = false) {
   const el = document.createElement('div'); el.id = 'touch';
   el.innerHTML = `<div class="pad"><div class="base"></div><div class="knob"></div></div>
     <div class="btns"><button data-k="KeyE">사용</button><button data-k="KeyG" data-hold>경적</button><button data-k="KeyF">타기</button>
-      <button data-run>달리기</button><button data-k="KeyX">포기</button><button data-k="KeyR">재도전</button><button data-k="Space">점프</button><button data-k="KeyV">때리기</button><button data-k="KeyM">지도</button></div>
-    <div class="top"><button data-k="KeyC">플레이</button><button data-k="Escape">☰</button></div>`;
+      <button data-run>달리기</button><button data-k="KeyX">포기</button><button data-k="KeyR">재도전</button><button data-k="Space">점프</button><button data-k="KeyQ">때리기</button><button data-k="KeyM">지도</button></div>
+    <div class="top"><button data-k="KeyV">시점</button><button data-k="Escape">☰</button></div>`;
   document.body.appendChild(el);
   document.querySelector('canvas').style.touchAction = 'none';
   const pad = el.querySelector('.pad'), base = el.querySelector('.base'), knob = el.querySelector('.knob');

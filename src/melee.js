@@ -99,8 +99,8 @@ export function createMelee({ rig, life, avatar, audio, police, drive, river, ca
     onHit(best, heavy || res === 'down' ? 'heavy' : 'hit');
   }
 
-  // input: V (rebindable "attack"), a mouse click that was not a drag, gamepad RB (controls.js MAP) and touch
-  window.addEventListener('keydown', (e) => { if (e.code === 'KeyV' && !e.repeat) attack(); });
+  // input: Q (rebindable "attack"), a mouse click that was not a drag, gamepad RB (controls.js MAP) and touch
+  window.addEventListener('keydown', (e) => { if (e.code === 'KeyQ' && !e.repeat) attack(); });   // Q (rebindable; V is the camera since §45)
   // mouse: with the pointer locked (mouse look, §39) a left press punches at once. Unlocked, a click (not a
   // look-drag) punches, except the click that just locked the pointer: that one only grabs the mouse.
   let down = null;

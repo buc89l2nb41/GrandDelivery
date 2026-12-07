@@ -138,7 +138,12 @@ rig.solids = solids;   // shop / kiosk / prop footprints the player can't walk t
     return dyn;
   };
 }
-rig.setPreset(1);
+// §45: no free camera any more: the game starts on foot, looking up the street the way preset 1 did
+rig.setPreset(1); rig.toggleMode(); rig.player.position.set(-1, 0, 38);
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyV' || e.repeat || pause.open || worldmap.open) return;
+  hud.toast(`카메라: ${rig.cycleView()}`, 1.2);
+});
 // mouse look (METHODS §39): no lock while a menu is open; losing the lock with Esc (the browser eats that key
 // press) opens the pause menu, as Esc does without the lock
 rig.noLock = () => pause.open || worldmap.open;
@@ -458,7 +463,7 @@ function respawn() {
 
 function updateGame(dt) {
   const playing = rig.mode === 'third';
-  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · 마우스 시점 · 클릭/V 때리기 · Shift 달리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'C 키: 캐릭터로 플레이 · 1–4 카메라 프리셋 · Esc 메뉴');
+  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · 마우스 시점 · 클릭 때리기 · V 카메라 · Shift 달리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'Esc 메뉴');
   if (!playing) return;
   const p = rig.player.position;
   if (missions.active) {
