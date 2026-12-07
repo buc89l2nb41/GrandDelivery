@@ -115,6 +115,8 @@ export function createBlood(parent, pal = BLOOD) {
       // the puddle itself grows right under the mouth, not only where single drops happen to land
       if (R() < 5 * k * dt) stain(x + ux * (0.12 + R() * 0.2) + (R() - 0.5) * 0.12, probe(x, 0, z), z + uz * (0.12 + R() * 0.2) + (R() - 0.5) * 0.12, 0.07 + 0.05 * R());
     },
+    /** debug: how many stains are still visible (alpha > 0) */
+    get stains() { let n = 0; for (let i = 0; i < M; i++) if (sAge[i] < HOLD + FADE) n++; return n; },
     update(dt, viewH) {
       mat.uniforms.uScale.value = viewH * 0.5 * 1.7;
       // stains: hold, then fade; a faded one is scaled away

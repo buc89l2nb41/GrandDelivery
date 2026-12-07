@@ -285,6 +285,7 @@ const drive = createDriving({
     if (type === 'cowhit') {
       audio.sfx('punchHeavy'); audio.sfx('moo'); shake = Math.max(shake, 0.15);
       const p = e.cow.root.position; life.scare(p.x, p.z, 10);
+      cowBlood(e.cow, drive.vehicle, e.speed);
       police.addHeat(0.5, '소를 차로 쳤다는 신고가 들어왔어요');
     }
   },
@@ -409,6 +410,16 @@ const melee = createMelee({ rig, life, avatar, audio, police, drive, river, canv
   const p = rig.player.position, dx = w.pos.x - p.x, dz = w.pos.z - p.z, d = Math.hypot(dx, dz) || 1;
   blood.burst(w.pos.x - (dx / d) * 0.12, (1.35 + Math.random() * 0.2) * (w.scale || 1), w.pos.z - (dz / d) * 0.12, dx, dz, kind === 'heavy' ? 0.7 : 0.4);
 } });
+/** a cow struck by vehicle v (§55): blood from the flank at body height (~0.85 m), thrown away from the vehicle,
+ *  more the harder the hit (k 0.6–1.2); a second smaller spray where it lands as it hits the ground (0.45 s later,
+ *  at its new spot), which leaves stains under it. Uses the same spatter pool as people (blood.js, §43). */
+function cowBlood(cow, v, speed) {
+  if (!cow || !v) return;
+  const p = cow.root.position, dx = p.x - v.x, dz = p.z - v.z, d = Math.hypot(dx, dz) || 1;
+  const k = THREE.MathUtils.clamp(0.4 + speed * 0.1, 0.6, 1.2);
+  blood.burst(p.x - (dx / d) * 0.35, 0.85, p.z - (dz / d) * 0.35, dx, dz, k);
+  setTimeout(() => blood.burst(p.x, 0.35, p.z, dx, dz, k * 0.6), 450);
+}
 life.onEvent = (type, v, w, speed) => {
   if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2);
   // a pedestrian run over (§48): a thud, a little blood; if you were driving: shake and heat (more when fast)
@@ -417,6 +428,7 @@ life.onEvent = (type, v, w, speed) => {
     const side = Math.cos(yaw) * dx - Math.sin(yaw) * dz >= 0 ? 1 : -1;     // thrown forward and off to its side
     if (cattle.knock(w, Math.sin(yaw) + Math.cos(yaw) * side * 0.8, Math.cos(yaw) - Math.sin(yaw) * side * 0.8, speed)) {
       if (Math.hypot(p.x - rig.player.position.x, p.z - rig.player.position.z) < 30) { audio.sfx('punchHeavy'); audio.sfx('moo'); }
+      cowBlood(w, v, speed);
       life.scare(p.x, p.z, 8);
     }
   }
@@ -730,4 +742,4 @@ window.addEventListener('resize', () => {
 });
 
 // Debug/automation handle (used for look-dev from the agent's browser session)
-window.app = { melee, vomit, avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river, worldmap };
+window.app = { melee, vomit, blood, avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river, worldmap };
