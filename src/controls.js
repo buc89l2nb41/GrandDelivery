@@ -41,6 +41,7 @@ export class CameraRig {
     // the player rides the ferry
     this.bounds = () => [-5.5, 10.8];
     this.floorAt = () => 0;
+    this.solids = [];          // street-space AABBs {x0, x1, z0, z1} set by main.js (METHODS §35)
     this.speeds = null;
     this.locked = false;
     this.jumpReq = false;     // Space: consumed by the river/terrain update (river.js), which owns the height
@@ -73,6 +74,20 @@ export class CameraRig {
     this.player.visible = false;
     this.camera.position.set(...p.pos);
     this.yaw = p.yaw; this.pitch = p.pitch;
+  }
+
+  /** Walk collision against the shop / kiosk footprints (METHODS §35): the body is a circle of radius r; inside a
+   *  box grown by r it leaves along the shallowest side, so walking at a wall slides along it. Two passes settle
+   *  corners where two boxes meet. Exposed for river.js, which moves the player itself on the far bank. */
+  pushOut(p, r = 0.32) {
+    for (let pass = 0; pass < 2; pass++) {
+      for (const b of this.solids) {
+        if (p.x <= b.x0 - r || p.x >= b.x1 + r || p.z <= b.z0 - r || p.z >= b.z1 + r) continue;
+        const dl = p.x - (b.x0 - r), dr = b.x1 + r - p.x, dn = p.z - (b.z0 - r), df = b.z1 + r - p.z;
+        const m = Math.min(dl, dr, dn, df);
+        if (m === dl) p.x = b.x0 - r; else if (m === dr) p.x = b.x1 + r; else if (m === dn) p.z = b.z0 - r; else p.z = b.z1 + r;
+      }
+    }
   }
 
   toggleMode() {
@@ -191,6 +206,7 @@ export class CameraRig {
         mv.normalize();
         this.player.position.addScaledVector(mv, sp);
         this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, ...this.bounds(this.player.position.z));
+        this.pushOut(this.player.position);
         const target = Math.atan2(mv.x, mv.z); // character model faces +z
         let d = target - this.player.rotation.y;
         d = Math.atan2(Math.sin(d), Math.cos(d));

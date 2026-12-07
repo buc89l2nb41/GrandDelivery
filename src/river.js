@@ -563,6 +563,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       else { p.x = st.prevX; p.z = st.prevZ; }
     }
     p.z = Math.max(p.z, Rv.farEnd + 1.2);
+    rig.pushOut(p);   // far-bank buildings and the chai stall (METHODS §35)
     // boats are solid for someone in the water: push out sideways from the hull's footprint (boat-local box)
     if (st.wet) for (const o of group.children) {
       if (o.userData.ph === undefined && o !== ferry.root) continue;

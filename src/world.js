@@ -159,6 +159,7 @@ function shopBuilding(width, depth, floors) {
   const wall = wallMat();
   box(g, wall, depth, H, width, -depth / 2, H / 2, 0);
   box(g, CONCRETE, 0.8, 0.28, width, 0.4, 0.14, 0); // step / plinth
+  g.userData.solid = [[-depth, 0.05, -width / 2, width / 2]];   // walk-blocking footprint, local [x0, x1, z0, z1] (§35)
 
   // Ground floor: shutter shop (open or closed)
   const sw = width * 0.84;
@@ -212,10 +213,12 @@ function kiosk(width) {
   if (chance(0.6)) {
     box(g, DARK, 0.06, h - 0.6, width * 0.8, 0.0, (h - 0.6) / 2 + 0.2, 0);
     box(g, WOOD, 0.7, 0.8, width * 0.7, 0.4, 0.4, 0); // counter
+    g.userData.solid = [[0, 0.75, -width * 0.35, width * 0.35]];
   } else {
     box(g, SHUTTER, 0.08, h - 0.6, width * 0.8, 0.04, (h - 0.6) / 2 + 0.2, 0);
   }
   box(g, signMaterial(signCounter++), 0.1, 0.55, width * 0.9, 0.05, h - 0.15, 0);
+  (g.userData.solid ||= []).push([-depth, 0.05, -width / 2, width / 2]);
   return g;
 }
 
@@ -690,6 +693,20 @@ export function buildWorld() {
   }
   buildRiverbanks(statics);
 
+  // walk colliders (METHODS §35): the player used to be held only by an x clamp along the street, so the right
+  // kiosks (inside it) and the far-bank stall let the body through. Each shop / kiosk group carries its footprint
+  // in local space; turned (all turns are multiples of 90°) into street-space AABBs before the groups are merged.
+  const solids = [];
+  for (const o of statics.children) {
+    if (!o.userData.solid) continue;
+    o.updateMatrix();
+    for (const [x0, x1, z0, z1] of o.userData.solid) {
+      const bb = new THREE.Box3();
+      for (const [x, z] of [[x0, z0], [x0, z1], [x1, z0], [x1, z1]]) bb.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(o.matrix));
+      solids.push({ x0: bb.min.x, x1: bb.max.x, z0: bb.min.z, z1: bb.max.z });
+    }
+  }
+
   // collect tree markers before merging
   const treeSpots = [];
   for (const o of [...statics.children]) {
@@ -701,5 +718,5 @@ export function buildWorld() {
   train.position.x = railX;
   world.add(train);
 
-  return { world, train, treeSpots, cowSpots, parked };
+  return { world, train, treeSpots, cowSpots, parked, solids };
 }

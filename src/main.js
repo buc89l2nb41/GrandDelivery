@@ -71,7 +71,7 @@ const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0xffffff, 0.01); // enables USE_FOG; colour/density come from hazeUniforms
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 2500);
 
-const { world, train, treeSpots, cowSpots, parked } = buildWorld();
+const { world, train, treeSpots, cowSpots, parked, solids } = buildWorld();
 scene.add(world);
 world.add(camera);
 world.add(createTrees(treeSpots));
@@ -122,6 +122,7 @@ let avatar = null, playerVisual = null;
 try { avatar = new Avatar(await loadCharacter('player_m', setupMaterial)); }
 catch (e) { console.warn('player GLB failed, using capsule', e); playerVisual = createPlayerVisual(life.crowdMaterial); }
 const rig = new CameraRig(camera, renderer.domElement, world, avatar ? avatar.root : playerVisual.mesh);
+rig.solids = solids;   // shop / kiosk footprints the player can't walk through (METHODS §35)
 rig.setPreset(1);
 const propCount = await loadProps(world, LAYOUT, setupMaterial);
 const dust = createDust();
