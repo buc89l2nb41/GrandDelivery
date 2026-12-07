@@ -53,6 +53,18 @@ export class CameraRig {
     this.pointerLocked = () => document.pointerLockElement === dom;
     this.lockPointer = () => { if (!this.pointerLocked() && dom.requestPointerLock) { try { const r = dom.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (_) { /* refused */ } } };
     this.unlockPointer = () => { if (this.pointerLocked()) document.exitPointerLock(); };
+    // Hover look (§39.1): some hosts refuse pointer lock (the Claude app's browser pane, iframes without
+    // allow-pointer-lock). After the first refusal, in 'third' mode the plain (button-up) mouse movement turns the
+    // view, and while the cursor rests in the outer 9 % at the left/right edge the camera keeps turning.
+    this.lockRefused = false;
+    this.hover = null;                    // {x, w} cursor x / view width, for edge turning (update)
+    document.addEventListener('pointerlockerror', () => {
+      if (this.lockRefused) return;
+      this.lockRefused = true; dom.style.cursor = 'crosshair';
+      this.onLockRefused?.();
+    });
+    let hx = null, hy = null;
+    dom.addEventListener('pointerleave', () => { this.hover = null; hx = hy = null; });
     let dragging = false, lx = 0, ly = 0;
     dom.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button === 0 && this.mode === 'third' && !this.pointerLocked() && !this.noLock?.()) this.lockPointer();
@@ -64,10 +76,16 @@ export class CameraRig {
     dom.addEventListener('pointermove', (e) => {
       let dx, dy;
       if (this.pointerLocked()) { dx = e.movementX * 0.0024 * this.sens; dy = e.movementY * 0.0024 * this.sens; }
-      else {
-        if (!dragging) return;
+      else if (dragging) {
         dx = (e.clientX - lx) * 0.0035 * this.sens; dy = (e.clientY - ly) * 0.0035 * this.sens;
         lx = e.clientX; ly = e.clientY;
+      } else {
+        if (!(this.lockRefused && this.mode === 'third' && e.pointerType === 'mouse' && !this.noLock?.())) { hx = hy = null; this.hover = null; return; }
+        const r = dom.getBoundingClientRect();
+        this.hover = { x: e.clientX - r.left, w: r.width };
+        if (hx === null) { hx = e.clientX; hy = e.clientY; return; }
+        dx = (e.clientX - hx) * 0.0032 * this.sens; dy = (e.clientY - hy) * 0.0032 * this.sens;
+        hx = e.clientX; hy = e.clientY;
       }
       if (this.mode === 'free') { this.yaw -= dx; this.pitch = THREE.MathUtils.clamp(this.pitch - dy, -1.5, 1.5); }
       else { this.camYaw -= dx; this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy, -0.9, 0.5); this.sinceDrag = 0; }
@@ -198,6 +216,12 @@ export class CameraRig {
   }
 
   update(dt) {
+    // hover look: cursor parked at a side edge keeps turning, faster the closer it is (§39.1)
+    if (this.hover && this.lockRefused && this.mode === 'third' && !this.noLock?.()) {
+      const u = this.hover.x / this.hover.w, E = 0.09;
+      const k = u < E ? -(1 - u / E) : u > 1 - E ? (u - (1 - E)) / E : 0;
+      if (k) { this.camYaw -= k * 2.4 * this.sens * dt; this.sinceDrag = 0; }
+    }
     const a = this.axis();
     if (this.mode === 'free') {
       const sp = this.speed * (a.fast ? 4 : 1) * dt;

@@ -141,6 +141,7 @@ rig.setPreset(1);
 // mouse look (METHODS §39): no lock while a menu is open; losing the lock with Esc (the browser eats that key
 // press) opens the pause menu, as Esc does without the lock
 rig.noLock = () => pause.open || worldmap.open;
+rig.onLockRefused = () => hud.toast('이 창은 마우스 잠금을 막아요 — 마우스 이동으로 시점, 화면 가장자리에서 계속 회전', 3.5);
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement && rig.mode === 'third' && !pause.open && !worldmap.open) pause.set(true);
 });
