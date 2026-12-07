@@ -233,6 +233,7 @@ function pole(withTransformer = false) {
   const g = new THREE.Group();
   const pm = mat('#9c968c', 0.9);
   add(g, new THREE.CylinderGeometry(0.08, 0.14, 9, 8), pm, 1, 1, 1, 0, 4.5, 0);
+  g.userData.solidR = 0.15;   // walk collider: a circle at the foot (METHODS §35.1)
   box(g, mat('#6b655c', 0.7, 0.3), 1.9, 0.1, 0.1, 0, 8.45, 0); // cross arms (perpendicular to the road)
   box(g, mat('#6b655c', 0.7, 0.3), 1.9, 0.1, 0.1, 0, 7.55, 0);
   for (const dx of [-0.8, 0, 0.8]) cyl(g, mat('#cfcac0', 0.4), 0.05, 0.16, dx, 8.58, 0);
@@ -310,6 +311,7 @@ function handcart() {
   box(g, mat('#6b4e36'), 0.05, 0.05, 1.0, 0.3, 0.7, 1.4);
   box(g, mat('#6b4e36'), 0.05, 0.05, 1.0, -0.3, 0.7, 1.4);
   for (let i = 0; i < 6; i++) add(g, G.sphere, mat(pick(['#a8722e', '#7f8f3a', '#b84a2e'])), 0.3, 0.3, 0.3, R(-0.4, 0.4), 0.92, R(-0.8, 0.8));
+  g.userData.solid = [[-0.64, 0.64, -1.02, 1.92]];   // bed + wheels + handles (METHODS §35.1)
   return g;
 }
 
@@ -694,17 +696,19 @@ export function buildWorld() {
   buildRiverbanks(statics);
 
   // walk colliders (METHODS §35): the player used to be held only by an x clamp along the street, so the right
-  // kiosks (inside it) and the far-bank stall let the body through. Each shop / kiosk group carries its footprint
-  // in local space; turned (all turns are multiples of 90°) into street-space AABBs before the groups are merged.
+  // kiosks (inside it) and the far-bank stall let the body through. Groups carry their footprint before they are
+  // merged: `solid` = local boxes [x0, x1, z0, z1] (shops, kiosks, handcarts), kept as boxes turned by the group's
+  // yaw (handcarts stand at any angle); `solidR` = a circle at the origin (poles); tree markers become trunk
+  // circles of 0.3 × their scale (trees.js: trunk radius 0.2–0.3 × scale) (§35.1).
   const solids = [];
   for (const o of statics.children) {
-    if (!o.userData.solid) continue;
-    o.updateMatrix();
-    for (const [x0, x1, z0, z1] of o.userData.solid) {
-      const bb = new THREE.Box3();
-      for (const [x, z] of [[x0, z0], [x0, z1], [x1, z0], [x1, z1]]) bb.expandByPoint(new THREE.Vector3(x, 0, z).applyMatrix4(o.matrix));
-      solids.push({ x0: bb.min.x, x1: bb.max.x, z0: bb.min.z, z1: bb.max.z });
+    const px = o.position.x, pz = o.position.z;
+    if (o.userData.solid) {
+      const c = Math.cos(o.rotation.y), s = Math.sin(o.rotation.y);
+      for (const [x0, x1, z0, z1] of o.userData.solid) solids.push({ px, pz, c, s, x0, x1, z0, z1 });
     }
+    if (o.userData.solidR) solids.push({ px, pz, r: o.userData.solidR });
+    if (o.userData.treeScale) solids.push({ px, pz, r: 0.3 * o.userData.treeScale });
   }
 
   // collect tree markers before merging

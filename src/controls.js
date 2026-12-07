@@ -41,7 +41,7 @@ export class CameraRig {
     // the player rides the ferry
     this.bounds = () => [-5.5, 10.8];
     this.floorAt = () => 0;
-    this.solids = [];          // street-space AABBs {x0, x1, z0, z1} set by main.js (METHODS §35)
+    this.solids = [];          // walk colliders set by main.js: turned boxes and circles (METHODS §35)
     this.speeds = null;
     this.locked = false;
     this.jumpReq = false;     // Space: consumed by the river/terrain update (river.js), which owns the height
@@ -76,16 +76,28 @@ export class CameraRig {
     this.yaw = p.yaw; this.pitch = p.pitch;
   }
 
-  /** Walk collision against the shop / kiosk footprints (METHODS §35): the body is a circle of radius r; inside a
-   *  box grown by r it leaves along the shallowest side, so walking at a wall slides along it. Two passes settle
-   *  corners where two boxes meet. Exposed for river.js, which moves the player itself on the far bank. */
+  /** Walk collision (METHODS §35): the body is a circle of radius r.
+   *  - box {px, pz, c, s, x0..z1}: into the box's own frame (yaw c/s), and if inside the box grown by r it
+   *    leaves along the shallowest side, so walking at a wall or cart slides along it; back to street space.
+   *  - circle {px, pz, r} (poles, trunks): pushed out radially, so you slip round them.
+   *  Two passes settle corners where two colliders meet. Exposed for river.js, which moves the player itself. */
   pushOut(p, r = 0.32) {
     for (let pass = 0; pass < 2; pass++) {
       for (const b of this.solids) {
-        if (p.x <= b.x0 - r || p.x >= b.x1 + r || p.z <= b.z0 - r || p.z >= b.z1 + r) continue;
-        const dl = p.x - (b.x0 - r), dr = b.x1 + r - p.x, dn = p.z - (b.z0 - r), df = b.z1 + r - p.z;
+        const dx = p.x - b.px, dz = p.z - b.pz;
+        if (b.r !== undefined) {
+          const R = b.r + r, d2 = dx * dx + dz * dz;
+          if (d2 >= R * R) continue;
+          const d = Math.sqrt(d2) || 1e-4, k = R / d;
+          p.x = b.px + (d2 ? dx * k : R); p.z = b.pz + (d2 ? dz * k : 0);
+          continue;
+        }
+        let lx = b.c * dx - b.s * dz, lz = b.s * dx + b.c * dz;
+        if (lx <= b.x0 - r || lx >= b.x1 + r || lz <= b.z0 - r || lz >= b.z1 + r) continue;
+        const dl = lx - (b.x0 - r), dr = b.x1 + r - lx, dn = lz - (b.z0 - r), df = b.z1 + r - lz;
         const m = Math.min(dl, dr, dn, df);
-        if (m === dl) p.x = b.x0 - r; else if (m === dr) p.x = b.x1 + r; else if (m === dn) p.z = b.z0 - r; else p.z = b.z1 + r;
+        if (m === dl) lx = b.x0 - r; else if (m === dr) lx = b.x1 + r; else if (m === dn) lz = b.z0 - r; else lz = b.z1 + r;
+        p.x = b.px + b.c * lx + b.s * lz; p.z = b.pz - b.s * lx + b.c * lz;
       }
     }
   }
