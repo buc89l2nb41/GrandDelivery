@@ -27,6 +27,7 @@ const JOB_FMT = {
   chai: (r) => `최고 남은 시간 ${r.best.toFixed(1)}초`,
   cow: (r) => `최단 ${r.best.toFixed(1)}초`,
   trial: (r) => `최고 기록 ${r.best.toFixed(1)}초`,
+  river: (r) => `최단 ${r.best.toFixed(1)}초`,
 };
 
 export function createPause({ save, jobs, onSettings, onReset, keymap = null, actions = [] }) {
@@ -79,7 +80,7 @@ export function createPause({ save, jobs, onSettings, onReset, keymap = null, ac
     for (const name of ['bright', 'volume', 'sens', 'quality']) q(`[name=${name}]`).value = save.settings[name];
     q('.rec').innerHTML = jobs.map((J) => {
       const r = save.records[J.id];
-      return `<tr><td>${J.title}</td><td>${r ? `${JOB_FMT[J.id](r)} · ${r.wins}회 성공` : '—'}</td></tr>`;
+      return `<tr><td>${J.title}</td><td>${r ? `${(JOB_FMT[J.id] || ((x) => `최고 ${x.best}`))(r)} · ${r.wins}회 성공` : '—'}</td></tr>`;
     }).join('');
   }
   function set(v) { open = v; el.classList.toggle('on', v); if (v) render(); }
