@@ -348,7 +348,7 @@ function impact(kind) {
   hitStop = Math.max(hitStop, kind === 'heavy' ? 0.09 : 0.05);
   shake = Math.max(shake, kind === 'heavy' ? 0.12 : 0.06);
 }
-const blood = createBlood(world);   // spatter from the constable's lathi blows (METHODS §43)
+const blood = createBlood(world);   // spatter from lathi blows (§43) and fist fights (§44)
 const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT, world, blood, onHit: impact });
 // punching pedestrians (METHODS §36): a small shake sells the impact
 // pedestrians who hit back (METHODS §37): two jabs a second; a jab that lands on you (still within reach, you in
@@ -360,9 +360,18 @@ life.hooks.attack = (w) => {
   if (d > 1.2 || (dx * Math.sin(w.yaw) + dz * Math.cos(w.yaw)) / (d || 1) < 0.5 || drive.active || Math.random() < 0.3) { audio.sfx('swing'); return; }
   game.health -= 3 + Math.round(Math.random()); game.sinceHit = 0;
   hud.hit(); audio.sfx('punch'); shake = Math.max(shake, 0.09);
+  // a fist to your face: a lighter spray than the lathi (§44)
+  blood.burst(p.x - (dx / (d || 1)) * 0.08, 1.4 + Math.random() * 0.2, p.z - (dz / (d || 1)) * 0.08, dx, dz, 0.4);
   p.x += (dx / (d || 1)) * 0.18; p.z += (dz / (d || 1)) * 0.18; rig.pushOut(p);
 };
-const melee = createMelee({ rig, life, avatar, audio, police, drive, river, canvas: renderer.domElement, isPaused: () => pause.open, onHit: (w, kind) => impact(kind) });
+const melee = createMelee({ rig, life, avatar, audio, police, drive, river, canvas: renderer.domElement, isPaused: () => pause.open, onHit: (w, kind) => {
+  impact(kind);
+  // your punch lands on a pedestrian or the constable (§44): a little blood from the face, more on a hook or a
+  // knockout, thrown away from you
+  if (kind === 'block' || !w) return;
+  const p = rig.player.position, dx = w.pos.x - p.x, dz = w.pos.z - p.z, d = Math.hypot(dx, dz) || 1;
+  blood.burst(w.pos.x - (dx / d) * 0.12, (1.35 + Math.random() * 0.2) * (w.scale || 1), w.pos.z - (dz / d) * 0.12, dx, dz, kind === 'heavy' ? 0.7 : 0.4);
+} });
 life.onEvent = (type) => { if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2); };
 const keymap = createKeymap(save.settings, () => persist());
 const touch = createTouch(rig, new URLSearchParams(location.search).has('touch'));
