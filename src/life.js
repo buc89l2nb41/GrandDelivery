@@ -550,7 +550,15 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       }
       w.V.set(w.idx, w.pos, w.yaw, w.scale, w.clip, w.phase);
     }
-    const blockers = obstacles.concat(player ? [player] : [], vehicles.filter((o) => o.parked || o.driven));
+    // people lying in the road (§49) are obstacles too: one cached circle per walker (r 1.0 — a body is ~1.7 m long),
+    // so traffic steers round them with the same clearance rule as a parked vehicle and never drives over them
+    const lying = [];
+    for (const w of walkers) {
+      if (!w.down || w.hidden) continue;
+      const b = w.block || (w.block = { x: 0, z: 0, r: 1.0 });
+      b.x = w.pos.x; b.z = w.pos.z; lying.push(b);
+    }
+    const blockers = obstacles.concat(player ? [player] : [], vehicles.filter((o) => o.parked || o.driven), lying);
     for (const v of vehicles) {
       let roll = 0;                                    // signed ground speed for the wheels
       if (v.driven || v.parked) {                      // drive.js writes x, z, yaw, fwd
@@ -596,8 +604,8 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         v.z = wrap(v.z + v.dir * v.cur * dt);
         // never drive *through* a cow or a parked/driven vehicle (METHODS §25.6): circles, push out, slow down.
         // The lane-shift above only looks ahead, so a cow stepping in from the side used to end up inside an auto.
-        for (const o of obstacles) {
-          const dx = v.x - o.x, dz = v.z - o.z, d = Math.hypot(dx, dz), min = rv + 0.9;
+        for (const o of lying.length ? obstacles.concat(lying) : obstacles) {
+          const dx = v.x - o.x, dz = v.z - o.z, d = Math.hypot(dx, dz), min = rv + (o.r ?? 0.9);
           if (d < min && d > 1e-4) { v.x += (dx / d) * (min - d); v.z += (dz / d) * (min - d); v.cur *= 0.5; }
         }
         for (const o of vehicles) {
