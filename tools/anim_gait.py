@@ -298,7 +298,66 @@ def pose_retch(rig, p):
     return D, -rig.U * drop + rig.F * (-0.04 * k)
 
 
+# ---- knocked down (METHODS §57): fall (0.9 s, once), lie (3.0 s loop, on the back), getup (2.0 s, once).
+# The pose is built upright from a few parameters (legs, a relative torso curl, arms, head), then the WHOLE body is
+# turned by B = lean(bodyLean) about the hip joint (negative = backwards) and dropped / moved back. Rotating every
+# armature-space delta by B (D[n] = B·D[n]) tips the skeleton rigidly about the pelvis while the limbs keep their
+# own bends — so "lying on the back with one knee up" is just bodyLean −90 plus an ordinary knee bend.
+#   lying: hips 0.12 m off the ground, pelvis 0.42 m behind where the feet stood (you fall back, the feet stay);
+#   getting up ends standing on the root again: sit up, draw the feet in, push up through a crouch.
+def kd_ease(u): return u * u * (3 - 2 * u)
+def kd_keyed(u, keys):
+    if u <= keys[0][0]: return keys[0][1]
+    for (t0, a), (t1, b) in zip(keys, keys[1:]):
+        if u <= t1:
+            k = kd_ease((u - t0) / (t1 - t0))
+            return tuple(x + (y - x) * k for x, y in zip(a, b))
+    return keys[-1][1]
+#           bodyLean drop  back   thigh knee foot curl  armSw armFl armOut nod
+KD_STAND = (0,       0,    0,     0,    2,   0,   0,    2,    12,   4,     0)
+KD_STAG  = (-18,     0.22, 0.0,   40,   75,  -10, 25,   60,   50,   35,    20)
+KD_TOPP  = (-70,     0.72, -0.3,  60,   70,  0,   20,   40,   30,   70,    35)
+KD_LAND  = (-90,     1.0,  -0.42, 25,   30,  10,  0,    10,   20,   75,    5)
+KD_REST  = (-90,     1.0,  -0.42, 15,   22,  10,  0,    8,    25,   72,    2)
+KD_SIT   = (-12,     1.0,  -0.3,  120,  125, 10,  10,   -40,  10,   20,    4)
+KD_CROU  = (25,      0.5,  -0.05, 70,   125, 15,  0,    40,   30,   10,    -10)
+def kd_pose(rig, v, legs_lr=None, arms_lr=None, head_twist=0.0, breathe=0.0):
+    bl, drop, back, th, kn, ft, curl, asw, afl, aout, nod = v
+    hip = rig.head["thigh_l"].z
+    D = {}
+    L = legs_lr or {"l": (th, kn, ft), "r": (th, kn, ft)}
+    for s in ("l", "r"):
+        legs(rig, D, s, *L[s], out=6)
+    A = arms_lr or {"l": (asw, afl, aout), "r": (asw, afl, aout)}
+    upper_body(rig, D, lean=curl, head_nod=nod, head_twist=head_twist, arm=A, breathe=breathe)
+    B = rig.lean(bl)
+    for n in list(D.keys()):
+        D[n] = B @ D[n]
+    D["pelvis"] = B
+    return D, -rig.U * (drop * (hip - 0.12)) + rig.F * back
+def pose_fall(rig, p):
+    v = kd_keyed(p, [(0.0, KD_STAND), (0.28, KD_STAG), (0.62, KD_TOPP), (0.8, KD_LAND), (1.0, KD_REST)])
+    if p > 0.8:                                        # the thud: a small bounce of the hips and legs
+        b = math.exp(-(p - 0.8) * 25) * math.sin((p - 0.8) * 50)
+        v = (v[0] + 3 * b,) + v[1:3] + (v[3] + 8 * b,) + v[4:]
+    return kd_pose(rig, v)
+def pose_lie(rig, p, t):
+    s = 0.5 - 0.5 * math.cos(2 * math.pi * p)          # the left knee comes up and down once a loop
+    w = math.sin(2 * math.pi * p * 2)
+    return kd_pose(rig, KD_REST, legs_lr={"l": (15 + 40 * s, 22 + 70 * s, 10), "r": (12, 18, 10)},
+                   arms_lr={"l": (8, 25, 72), "r": (8 + 22 * s, 25 + 75 * s, 72 - 42 * s)},   # right hand to the ribs and back
+                   # (starts = fall's end pose KD_REST, so the crowd's hard switch fall → lie does not pop)
+                   head_twist=18 * math.sin(2 * math.pi * p), breathe=1.5 * w)
+def pose_getup(rig, p):
+    v = kd_keyed(p, [(0.0, KD_REST), (0.32, KD_SIT), (0.4, KD_SIT), (0.7, KD_CROU), (1.0, KD_STAND)])
+    return kd_pose(rig, v)
+
+ONCE = {"fall", "getup"}   # one-shots: keyed with p = f/n so the last frame is the end pose (§57)
+
 CLIPS = {
+    "fall": (0.9, lambda r, p, t: pose_fall(r, p)),
+    "lie": (3.0, lambda r, p, t: pose_lie(r, p, t)),
+    "getup": (2.0, lambda r, p, t: pose_getup(r, p)),
     "retch": (1.8, lambda r, p, t: pose_retch(r, p)),
     "punch": (1.0, lambda r, p, t: pose_punch(r, p)),
     # name: (seconds, fn(rig, phase01, t_seconds))
@@ -324,7 +383,7 @@ def build_all(arm, names):
         act.use_fake_user = True
         arm.animation_data.action = act
         for f in range(n + 1):
-            p = (f % n) / n
+            p = f / n if name in ONCE else (f % n) / n
             D, off = fn(rig, p, p * secs)
             rig.apply(D, off)
             rig.key(f)

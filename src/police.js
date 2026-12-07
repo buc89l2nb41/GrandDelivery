@@ -20,7 +20,7 @@ const R_VEH = { auto: 1.15, bike: 0.8 };
 // the punch clip jabs the right hand at phase 0.25 and the left at 0.75 (tools/anim_gait.py pose_punch): only the
 // right one, the hand with the lathi, lands a blow; the left jab is just a shove of the guard
 const HIT_PH = [0.25];
-const DOWN = 1.8;                                    // seconds you lie on the ground after every fourth blow
+const DOWN = 2.6;                                    // seconds you lie on the ground after every fourth blow
 // the cane in the right-hand bone's frame (bone +y runs wrist → fingers, +x out of the back of the hand, +z
 // toward the thumb): held through the palm. REST points it up over the shoulder (guard, and slung back while he
 // runs); STRIKE snaps the wrist so it chops forward-down along the jab. Picked by eye in the pane (§41).
@@ -111,7 +111,7 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
   }
   function release() {                                              // the player gets back up / is let go
     if (playerDown > 0) { playerDown = 0; }
-    rig.downTilt = 0; rig.locked = false;
+    rig.downTilt = 0; rig.locked = false; rig.downInfo = null;
   }
   function done(msg) {                                              // the matter is closed: he goes back
     setHeat(0); hud.setHeat(0, false);
@@ -223,6 +223,7 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     cop.strikes++;
     if (cop.strikes >= 4 && game.health > 0) {
       cop.strikes = 0; playerDown = DOWN; rig.locked = true;
+      rig.player.rotation.y = Math.atan2(-dx, -dz);   // face him: the 'fall' clip goes over backwards, away from the blow (§57)
       hud.toast(`곤봉에 맞아 쓰러졌습니다 — 돈을 줄 때까지 계속 때립니다 (E: ₹${bribePrice()})`, 2.2);
     }
   }
@@ -235,6 +236,7 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       playerDown -= dt;
       const u = DOWN - playerDown;
       rig.downTilt = 1.4 * Math.min(1, (u / 0.45) ** 2) * (playerDown < 0.6 ? playerDown / 0.6 : 1);
+      rig.downInfo = { t: u, left: playerDown };     // drives the avatar's fall / lie / getup clips (main.js, §57)
       if (playerDown <= 0) release();
     }
     if (onFoot) footUpdate(dt);

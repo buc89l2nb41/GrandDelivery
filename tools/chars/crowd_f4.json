@@ -2,7 +2,7 @@
  "texsize": 512,
  "eyes": "low-poly.mhclo",
  "eye_color": "brown",
- "anims": ["idle", "walk", "run", "punch", "sit", "ride", "chat", "swim", "tread", "retch"],
+ "anims": ["idle", "walk", "run", "punch", "sit", "ride", "chat", "swim", "tread", "retch", "fall", "lie", "getup"],
  "atlas": {
   "desat": {
    "upper": 0.95,

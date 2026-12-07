@@ -387,21 +387,29 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     f.t -= dt;
     if (f.t <= 0) { w.flee = null; w.standing = false; w.clip = 'walk'; w.dir = f.dir; w.speed = w.speed > 0.5 ? w.speed : R(1.1, 1.4); }
   }
+  // Knocked down. With the baked knock-down clips (§57: fall / lie / getup, tools/anim_gait.py) the body does the
+  // falling: 'fall' is played over 1.6× the old topple time (0.8 s for a punch, 0.6 s for a car) while the body
+  // slides, 'lie' loops while they lie there, 'getup' takes 1.6 s. Older GLBs without them fall back to the rigid
+  // tilt about the feet (§36). One-shot clips are driven by phase (kept < 1: the last baked row is the end pose).
   function downStep(w, dt) {
     const D = w.down;
     D.t += dt;
-    const FALL = D.fall, UP = 0.8, ease = (u) => u * u * (3 - 2 * u);
-    let tilt;
+    const anim = !!w.V.clips.fall;
+    const FALL = anim ? D.fall * 1.6 : D.fall, UP = anim ? 1.6 : 0.8, ease = (u) => u * u * (3 - 2 * u);
+    let tilt, clip = null, ph = 0;
     if (D.t < FALL) {                                   // knocked back: accelerating topple, slide 0.7 m
       const u = D.t / FALL;
       tilt = 1.45 * u * u;
       const s = D.slide * (1 - (1 - u) * (1 - u));
       w.pos.x = D.x0 + D.ux * s; w.pos.z = D.z0 + D.uz * s;
+      clip = 'fall'; ph = Math.min(0.999, u);
     } else if (D.t < FALL + D.lie) {                    // on the ground, a small bounce at impact
       const k = D.t - FALL;
       tilt = 1.45 + 0.08 * Math.exp(-k * 9) * Math.sin(k * 30);
+      clip = 'lie'; ph = k / (w.V.clips.lie ? w.V.clips.lie.duration : 3);
     } else if (D.t < FALL + D.lie + UP) {               // gets back up
       tilt = 1.45 * (1 - ease((D.t - FALL - D.lie) / UP));
+      clip = 'getup'; ph = Math.min(0.999, (D.t - FALL - D.lie) / UP);
     } else {
       w.down = null;
       if (w.temper && w.downs < 2 && !D.car) { w.hp = 3; w.fight = { t: 0, ph: 0 }; if (!w.shouted) { w.shouted = true; hooks.fight(w); } }
@@ -409,7 +417,8 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       w.standing = false;
       return;
     }
-    w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', 0.1, tilt);
+    if (anim) w.V.set(w.idx, w.pos, w.yaw, w.scale, clip, ph);
+    else w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', 0.1, tilt);
   }
   /** hitting back (METHODS §37): run at the player, square up within reach and throw the baked punch loop
    *  (jabs land at phase 0.25 and 0.75 → hooks.attack). Gives up when the player gets in a vehicle or the

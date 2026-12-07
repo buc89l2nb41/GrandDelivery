@@ -1730,3 +1730,39 @@ npm run vehicles:compress   # node tools/build_vehicles.mjs assets_src/vehicles 
   - **클립 순서:** fall(once, clamp) → 1.0 s 뒤 down(루프, 페이드 0.25) → 누운 시간(3–5 s) 뒤 getup(once, 페이드 0.3) → 2.4 s 뒤 idle(페이드 0.35)입니다.
   - fall과 getup 액션은 `LoopOnce` + `clampWhenFinished`로 만들어 둡니다.
 - **검증:** `cattle.knock`으로 소를 넘어뜨려 각 단계를 캡처했습니다. 앞무릎이 꺾이고, 옆으로 누워 다리가 땅에 놓이고, 앞무릎을 꿇고 엉덩이를 든 채 일어나, 서서 idle로 돌아갔습니다(rotation.z 0, y 0).
+
+## 57. 사람이 쓰러지는 모션 (사용자 요청 "사람이 쓰러지는 모션도 자연스럽게 해줘")
+- **무엇:** 행인과 플레이어가 맞거나 차에 치여 쓰러질 때, 몸 전체를 발 기준으로 통째로 기울이던 방식(§36, §40, §47)을 실제 뼈대 클립 세 개로 바꿨습니다.
+  - **fall:** 휘청이다 뒤로 넘어지며 팔을 허우적거리고 등으로 떨어져 한 번 튑니다.
+  - **lie:** 누워서 한쪽 무릎을 올렸다 내리고, 오른팔로 옆구리를 감쌉니다.
+  - **getup:** 앉았다가 쪼그려 앉은 뒤 일어섭니다.
+- **왜:** 통째로 기울이면 마네킹이 넘어가는 것처럼 보였습니다. 무릎과 팔이 굳은 채 발끝을 축으로 돌고, 일어날 때도 그 역순이었습니다.
+- **어떻게 (클립, `tools/anim_gait.py`):**
+  - **키 자세:** 열한 개 매개변수 튜플로 정의합니다. 매개변수는 bodyLean, drop, back, thigh, knee, foot, curl, armSw, armFl, armOut, nod입니다.
+  - 키 자세 목록: `KD_STAND`, `KD_STAG`(휘청), `KD_TOPP`(넘어가는 중), `KD_LAND`(착지), `KD_REST`(누움), `KD_SIT`, `KD_CROU`.
+  - **`kd_pose`:** 먼저 기존 `legs` / `upper_body`로 선 자세를 만듭니다. 그다음 골반 아래를 포함한 모든 뼈 델타에 `B = rig.lean(bodyLean)`을 앞곱해 몸 전체를 눕힙니다. 높이는 `drop × (hip − 0.12)`만큼 내리고, `back`만큼 뒤로 밀어 등이 땅에 닿게 합니다.
+  - **`kd_keyed`:** 키 사이를 smoothstep으로 보간합니다.
+    - fall 0.9 s: STAND → STAG 0.28 → TOPP 0.62 → LAND 0.8 → REST, 0.8 이후 작은 바운스
+    - lie 3.0 s: 루프
+    - getup 2.0 s: REST → SIT 0.32–0.4 → CROU 0.7 → STAND
+  - **한 번짜리 클립:** `ONCE = {fall, getup}`은 `p = f/n`으로 키해서 마지막 프레임이 끝 자세가 됩니다.
+  - **lie의 팔:** 팔이 옆구리로 가는 움직임은 REST 값에서 시작하도록 보간합니다. 그래서 fall → lie 전환에서 팔이 튀지 않습니다.
+  - **포함 모델:** 군중 7종과 player_m의 anims에 fall, lie, getup을 추가해 다시 빌드했습니다.
+- **어떻게 (게임):**
+  - **군중 (`life.js` `downStep`):**
+    - 'fall'은 예전 넘어지는 시간의 1.6배(주먹 0.8 s, 차 0.6 s) 동안 위상 `min(0.999, u)`로 재생하고, 몸은 그동안 미끄러집니다.
+    - 'lie'는 루프 위상으로 재생합니다.
+    - 'getup'은 1.6 s 동안 재생합니다.
+    - 클립이 없는 예전 GLB는 기존 강체 기울이기로 돌아갑니다.
+    - 군중 bake는 `min(f/FPS, duration − 1e-4)`로 샘플해서 마지막 행이 끝 자세가 됩니다(`crowd.js`).
+  - **플레이어 (`main.js` `downAnim`):**
+    - 경찰 곤봉(`police.js`, 누운 시간 1.8 → 2.6 s, 경찰 쪽을 보고 넘어짐)과 차(`carFall`, 2.8 s) 모두 `rig.downInfo = {t, left}`를 씁니다.
+    - 처음 0.55 s는 'fall', 마지막 1.1 s는 'getup'이고 둘 다 `timeScale = 0`으로 시간을 직접 맞춥니다. 그 사이에는 'lie'가 재생됩니다.
+    - 클립이 있으면 `river.js`의 강체 기울이기를 건너뜁니다.
+- **함정:**
+  - **SIT 자세의 발:** 처음 값으로는 발이 땅 아래로 들어갔습니다. thigh/knee를 120/125로 접었습니다.
+  - **클립 상태 디버깅:** `timeScale = 0`인 액션은 `isRunning()`이 false입니다. 상태를 확인할 때는 가중치를 보세요.
+  - **Blender 내보내기:** 가끔 파일 잠금으로 "OSError Invalid argument"가 났습니다. 재빌드 루프를 최대 3번 재시도하게 했습니다.
+- **검증:**
+  - **행인:** `life.knock` 뒤 `down.t`를 고정해 단계별로 캡처했습니다. 휘청 → 팔 벌리고 넘어감 → 대자로 누움 → 앉음 → 쪼그림 → 섬 순서로 나왔고, 땅에 박히거나 뜨지 않았습니다.
+  - **플레이어:** 오토릭샤에 치이게 해 확인했습니다. fall → lie(0.7–1.7 s) → getup → idle 순서였고, 끝난 뒤 tilt 0, locked false, downInfo null이었습니다.

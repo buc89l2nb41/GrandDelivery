@@ -64,7 +64,7 @@ function bake(src, grip = []) {
     const action = mixer.clipAction(c).play();
     for (let f = 0; f < info.frames; f++) {
       for (const side of 'lr') for (const F of fingers[side]) F.b.quaternion.copy(F.rest);
-      mixer.setTime(Math.min(f / FPS, c.duration));
+      mixer.setTime(Math.min(f / FPS, c.duration - 1e-4));   // not == duration: a repeating action wraps to frame 0 there, and one-shot clips (§57) end on their last pose
       for (const side of J.fist) for (const F of fingers[side]) {
         const ang = CURL.sign * (F.thumb ? CURL.thumb : CURL.finger)[F.seg];
         F.b.quaternion.multiply(cq.setFromAxisAngle(F.thumb ? tAx : fx, ang));

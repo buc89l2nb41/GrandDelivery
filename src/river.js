@@ -681,7 +681,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       avatar.root.rotation.x = st.tilt;
       avatar.root.position.set(0, H - H * Math.cos(st.tilt), -H * Math.sin(st.tilt));
       // knocked flat by the constable's lathi (police.js, §40): fall over backwards about the feet
-      if (rig.downTilt > 0) { avatar.root.rotation.x = -rig.downTilt; avatar.root.position.set(0, 0.12 * Math.sin(rig.downTilt), 0); }
+      if (rig.downTilt > 0 && !avatar.actions.fall) { avatar.root.rotation.x = -rig.downTilt; avatar.root.position.set(0, 0.12 * Math.sin(rig.downTilt), 0); }
     }
     breathTick(dt);
     toxicTick(dt, st.wet);

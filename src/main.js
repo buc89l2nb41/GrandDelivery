@@ -517,7 +517,7 @@ window.addEventListener('keydown', (e) => {
 
 let carFall = null;   // §47
 function respawn() {
-  carFall = null; rig.downTilt = 0; rig.locked = false;
+  carFall = null; rig.downTilt = 0; rig.locked = false; rig.downInfo = null;
   drive.exit(true);
   police.reset();
   river.reset();
@@ -563,7 +563,8 @@ function updateGame(dt) {
     p.x = F.x0 + F.ux * 1.4 * push; p.z = F.z0 + F.uz * 1.4 * push; rig.pushOut(p);
     const up = F.t > F.dur - 0.6 ? (F.dur - F.t) / 0.6 : 1;
     rig.downTilt = 1.45 * Math.min(1, (F.t / 0.3) ** 2) * Math.max(0, up);
-    if (F.t >= F.dur) { carFall = null; rig.downTilt = 0; rig.locked = false; }
+    rig.downInfo = { t: F.t, left: F.dur - F.t };
+    if (F.t >= F.dur) { carFall = null; rig.downTilt = 0; rig.locked = false; rig.downInfo = null; }
   }
   // traffic collisions
   game.hitCd -= dt; game.sinceHit += dt;
@@ -574,7 +575,7 @@ function updateGame(dt) {
       game.health -= 22; game.hitCd = 1.2; game.sinceHit = 0;
       // thrown sideways off the vehicle's path and forward the way it was going
       const side = p.x > v.x ? 1 : -1, fwdZ = Math.sign(v.dir || 1) * 0.6, n = Math.hypot(1, fwdZ);
-      carFall = { t: 0, dur: 2.0, x0: p.x, z0: p.z, ux: side / n, uz: fwdZ / n };
+      carFall = { t: 0, dur: 2.8, x0: p.x, z0: p.z, ux: side / n, uz: fwdZ / n };
       rig.player.rotation.y = Math.atan2(-carFall.ux, -carFall.uz);   // facing the car: the backward fall goes away
       rig.locked = true; shake = Math.max(shake, 0.18); hitStop = Math.max(hitStop, 0.08);
       audio.sfx('punchHeavy');
@@ -615,6 +616,20 @@ const headBone = avatar ? avatar.root.getObjectByName('head') : null;
 // hangs face-down, so the mouth is ~8 cm ahead of the head bone (toward where the head points from the hips) and
 // ~10 cm below it; that hips→head line is also the way the stream is thrown.
 const pelvisBone = avatar ? avatar.root.getObjectByName('pelvis') : null;
+// knocked down (§57): rig.downInfo = { t: seconds since the fall began, left: seconds until standing } from the
+// lathi (police.js) or a vehicle (carFall). 'fall' over the first 0.55 s, 'lie' looping, 'getup' over the last
+// 1.1 s; the one-shots are scrubbed (timeScale 0, time set from the progress), short cross-fades between them.
+function downAnim(dt) {
+  const { t, left } = rig.downInfo, FALL = 0.55, UP = 1.1;
+  let name, u = -1;
+  if (t < FALL) { name = 'fall'; u = t / FALL; }
+  else if (left > UP) name = 'lie';
+  else { name = 'getup'; u = 1 - left / UP; }
+  avatar.play(name, 0.12);
+  const a = avatar.actions[name];
+  if (u >= 0) { a.timeScale = 0; a.time = Math.min(0.999, u) * a.getClip().duration; } else a.timeScale = 1;
+  avatar.mixer.update(dt);
+}
 const _mh = new THREE.Vector3(), _mp = new THREE.Vector3();
 function spew(dt) {
   const ph = river.retchPhase;
@@ -664,6 +679,7 @@ function frame() {
   if (avatar) {
     if (drive.active) { avatar.play('ride', 0.2); avatar.actions.ride.timeScale = 1; avatar.mixer.update(dt); }
     else if (river.riding) { avatar.play('sit', 0.3); avatar.actions.sit.timeScale = 1; avatar.mixer.update(dt); }
+    else if (rig.downInfo && rig.downTilt > 0 && avatar.actions.fall) downAnim(dt);
     else if (river.retching && avatar.actions.retch) { avatar.play('retch', 0.35); avatar.actions.retch.timeScale = 1; avatar.mixer.update(dt); spew(dt); }
     else if (rig.player.visible) { avatar.update(dt, rig.moveSpeed, river.swimming, rig.airborne); melee.update(dt); }
   }
