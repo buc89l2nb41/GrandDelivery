@@ -89,13 +89,21 @@ export function createMelee({ rig, life, avatar, audio, police, drive, river, ca
 
   // input: V (rebindable "attack"), a mouse click that was not a drag, gamepad RB (controls.js MAP) and touch
   window.addEventListener('keydown', (e) => { if (e.code === 'KeyV' && !e.repeat) attack(); });
+  // mouse: with the pointer locked (mouse look, §39) a left press punches at once. Unlocked, a click (not a
+  // look-drag) punches, except the click that just locked the pointer: that one only grabs the mouse.
   let down = null;
+  const locked = () => document.pointerLockElement === canvas;
   if (canvas) {
-    canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' && e.button === 0) down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      if (locked()) { down = null; attack(); return; }
+      down = { x: e.clientX, y: e.clientY, t: performance.now() };
+    });
     canvas.addEventListener('pointerup', (e) => {
       if (!down || e.pointerType !== 'mouse') return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), held = performance.now() - down.t;
       down = null;
+      if (locked()) return;                             // this click took the pointer lock
       if (moved < 12 && held < 500) attack();          // a click, not a look-drag (§36.1: was 6 px / 350 ms, too strict)
     });
   }

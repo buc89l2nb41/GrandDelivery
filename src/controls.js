@@ -47,13 +47,28 @@ export class CameraRig {
     this.jumpReq = false;     // Space: consumed by the river/terrain update (river.js), which owns the height
     this.airborne = false;
 
+    // Mouse look (METHODS §39): on foot / in a vehicle (mode 'third') a click on the view locks the pointer and from
+    // then on plain mouse movement turns the camera (Esc frees the cursor; clicks punch, melee.js). Without the
+    // lock (free camera, touch, a browser that refuses it) dragging still turns the view as before.
+    this.pointerLocked = () => document.pointerLockElement === dom;
+    this.lockPointer = () => { if (!this.pointerLocked() && dom.requestPointerLock) { try { const r = dom.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (_) { /* refused */ } } };
+    this.unlockPointer = () => { if (this.pointerLocked()) document.exitPointerLock(); };
     let dragging = false, lx = 0, ly = 0;
-    dom.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; dom.setPointerCapture(e.pointerId); });
-    dom.addEventListener('pointerup', (e) => { dragging = false; dom.releasePointerCapture(e.pointerId); });
+    dom.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button === 0 && this.mode === 'third' && !this.pointerLocked() && !this.noLock?.()) this.lockPointer();
+      if (this.pointerLocked()) return;
+      dragging = true; lx = e.clientX; ly = e.clientY;
+      try { dom.setPointerCapture(e.pointerId); } catch (_) { /* a lock request in flight / refused: drag still works */ }
+    });
+    dom.addEventListener('pointerup', (e) => { dragging = false; try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch (_) { /* gone */ } });
     dom.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      const dx = (e.clientX - lx) * 0.0035 * this.sens, dy = (e.clientY - ly) * 0.0035 * this.sens;
-      lx = e.clientX; ly = e.clientY;
+      let dx, dy;
+      if (this.pointerLocked()) { dx = e.movementX * 0.0024 * this.sens; dy = e.movementY * 0.0024 * this.sens; }
+      else {
+        if (!dragging) return;
+        dx = (e.clientX - lx) * 0.0035 * this.sens; dy = (e.clientY - ly) * 0.0035 * this.sens;
+        lx = e.clientX; ly = e.clientY;
+      }
       if (this.mode === 'free') { this.yaw -= dx; this.pitch = THREE.MathUtils.clamp(this.pitch - dy, -1.5, 1.5); }
       else { this.camYaw -= dx; this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy, -0.9, 0.5); this.sinceDrag = 0; }
     });
@@ -113,6 +128,7 @@ export class CameraRig {
       this.camYaw = this.yaw;
     } else {
       this.mode = 'free';
+      this.unlockPointer();
       this.player.visible = false;
       this.yaw = this.camYaw; this.pitch = this.camPitch;
     }

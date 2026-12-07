@@ -83,7 +83,7 @@ export function createPause({ save, jobs, onSettings, onReset, keymap = null, ac
       return `<tr><td>${J.title}</td><td>${r ? `${(JOB_FMT[J.id] || ((x) => `최고 ${x.best}`))(r)} · ${r.wins}회 성공` : '—'}</td></tr>`;
     }).join('');
   }
-  function set(v) { open = v; el.classList.toggle('on', v); if (v) render(); }
+  function set(v) { open = v; el.classList.toggle('on', v); if (v) { render(); if (document.pointerLockElement) document.exitPointerLock(); } }   // menu needs the cursor (§39)
 
   window.addEventListener('keydown', (e) => { if (e.code === 'Escape') set(!open); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) set(true); });

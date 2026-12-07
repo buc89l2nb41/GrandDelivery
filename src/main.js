@@ -138,6 +138,12 @@ rig.solids = solids;   // shop / kiosk / prop footprints the player can't walk t
   };
 }
 rig.setPreset(1);
+// mouse look (METHODS §39): no lock while a menu is open; losing the lock with Esc (the browser eats that key
+// press) opens the pause menu, as Esc does without the lock
+rig.noLock = () => pause.open || worldmap.open;
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && rig.mode === 'third' && !pause.open && !worldmap.open) pause.set(true);
+});
 const propCount = await loadProps(world, LAYOUT, setupMaterial);
 const dust = createDust();
 scene.add(dust);
@@ -429,7 +435,7 @@ function respawn() {
 
 function updateGame(dt) {
   const playing = rig.mode === 'third';
-  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · Shift 달리기 · 클릭/V 때리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'C 키: 캐릭터로 플레이 · 1–4 카메라 프리셋 · Esc 메뉴');
+  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · 마우스 시점 · 클릭/V 때리기 · Shift 달리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'C 키: 캐릭터로 플레이 · 1–4 카메라 프리셋 · Esc 메뉴');
   if (!playing) return;
   const p = rig.player.position;
   if (missions.active) {

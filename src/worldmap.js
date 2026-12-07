@@ -157,6 +157,7 @@ export function createWorldMap({ renderer, scene, world, hide = [], hazeUniforms
   }
 
   function setOpen(v, d) {
+    if (v && document.pointerLockElement) document.exitPointerLock();   // the map needs the cursor (METHODS §39)
     if (v === open) return;
     open = v;
     el.classList.toggle('on', v);
