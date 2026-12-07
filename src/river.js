@@ -664,6 +664,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     if (!playing || ferry.rider) {
       rig.jumpReq = false; rig.airborne = false; st.air = false; st.vy = 0;
       stopRetch();
+      if (st.wRetchT > 0 || st.wLock) { st.wRetchT = 0; if (st.wLock) { st.wLock = false; if (!ferry.rider) rig.locked = false; } }   // §78: never left locked
       if (!ferry.rider) { st.swim = false; st.wet = false; rig.speeds = null; if (avatar) { avatar.root.rotation.x = 0; avatar.root.position.set(0, 0, 0); } }
       if (wetU) updateWetness(wetU, st, { feetY: p.y, inWater: false, depth: 0, swimming: false, dt });
       toxicTick(dt, false);
@@ -810,20 +811,23 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       const ph1 = ((RETCH_DUR - st.retchT) / RETCH_LOOP) % 1;
       if (ph0 < 0.4 && ph1 >= 0.4) { audio.sfx('retch'); game.toxic = Math.max(0, game.toxic - 12); hud.setToxic(game.toxic); }
       if (st.retchT <= 0 || rig.downTilt > 0 || inW || drive.active) stopRetch();
-    } else if (!inW && !st.air && rig.downTilt === 0 && !rig.locked) {
+    } else if (!inW && !st.air && !(rig.downTilt > 0) && !rig.locked) {   // §78: downTilt starts undefined (=== 0 never held until a knockdown)
       st.dryT += dt;
-      const sick = st.swallow >= 2.5 && st.dryT > 0.6;
+      // §78: just out of the water badly contaminated (> 55) you bring it up too, once, as soon as you are on dry
+      // ground (st.fresh: set while in the water), whatever you swallowed and whether or not you retched in it
+      const sick = (st.swallow >= 2.5 || (st.fresh && game.toxic > 55)) && st.dryT > 0.6;
       const queasy = game.toxic > 55 && t - st.lastRetch > 25 && Math.random() < dt * 0.06;
       if (sick || queasy) {
-        st.retchT = RETCH_DUR; st.lastRetch = t; st.swallow = 0; st.dryT = 0;
+        st.retchT = RETCH_DUR; st.lastRetch = t; st.swallow = 0; st.dryT = 0; st.fresh = false;
         rig.locked = true; st.retchLock = true;
         hud.toast(sick ? '우웩… 강물을 너무 많이 삼켰어요' : '속이 뒤집혀요… 오염이 심해요', 2.4);
       }
     } else st.dryT = 0;
+    if (inW) st.fresh = true;
     waterRetchTick(dt, t, inW);
   }
-  // retching in the water (§75). Contamination over 60 while swimming with the head up: now and then (first
-  // time at once, then at random about every 7 s, never sooner than 12 s after the last) you stop swimming, tread
+  // retching in the water (§75). Contamination over 60 while swimming with the head up: at once, then every 10 s
+  // while it stays over 60 (§78: was at random, about every 7 s after a 12 s wait — it could go long without) you stop swimming, tread
   // water and heave twice (at 0.6 s and 1.6 s of 2.6 s), each heave doubling you over (root pitched 0.45 rad
   // more) and pouring a stream from the mouth onto the surface, where it floats (main.js, vomit with the river
   // surface as its floor). Each heave −8 contamination. Ducking under, getting out or a respawn ends it.
@@ -840,15 +844,15 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       const e0 = W_DUR - st.wRetchT;
       st.wRetchT -= dt;
       const e1 = W_DUR - st.wRetchT;
-      for (const h of W_HEAVES) if (e0 < h && e1 >= h) { audio.sfx('retch'); game.toxic = Math.max(0, game.toxic - 8); hud.setToxic(game.toxic); st.swallow = 0; }
+      for (const h of W_HEAVES) if (e0 < h && e1 >= h) { audio.sfx('retch'); game.toxic = Math.max(0, game.toxic - 8); hud.setToxic(game.toxic); st.swallow = Math.max(0, st.swallow - 0.5); }
       if (st.wRetchT <= 0 || !st.swim || st.sub > 0.5 || drive.active) { st.wRetchT = 0; if (st.wLock) { st.wLock = false; rig.locked = false; } }
       return;
     }
     if (!inW || !st.swim || st.sub > 0.5 || rig.locked || game.toxic <= 60) { if (game.toxic <= 50) st.wWarned = false; return; }
-    if (t - st.lastRetch < 12) return;
-    if (st.wWarned && Math.random() >= dt * 0.15) return;
+    // its own clock (the retch on land keeps its own, §78); first at once, then every 10 s while it stays over 60
+    if (t - (st.lastWRetch ?? -99) < 10) return;
     st.wWarned = true;
-    st.wRetchT = W_DUR; st.lastRetch = t;
+    st.wRetchT = W_DUR; st.lastWRetch = t;
     rig.locked = true; st.wLock = true;                       // treading water, not swimming on
     hud.toast('우웩… 강물 속에서 속이 뒤집혀요 — 오염이 심해요', 2.4);
   }
@@ -866,10 +870,11 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   }
 
   /** contamination (0..100): rises while you are in the water (faster swimming, faster still with the head
-   *  under), drains slowly on land; above 25 it eats health and stops the natural regeneration. */
+   *  under), drains on land (§78: 3/s, was 1.5/s — from 70 that took ~47 s and read as "not going down"); above
+   *  25 it eats health and stops the natural regeneration. */
   function toxicTick(dt, wet) {
     if (wet) game.toxic = Math.min(100, game.toxic + dt * (st.sub > 0.5 ? 3.2 : st.swim ? 1.6 : 0.7));
-    else game.toxic = Math.max(0, game.toxic - dt * 1.5);
+    else game.toxic = Math.max(0, game.toxic - dt * 3);
     if (game.toxic > 25) { game.health -= dt * (game.toxic - 25) / 20; game.sinceHit = 0; }
     hud.setToxic(game.toxic);
   }
