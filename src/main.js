@@ -26,6 +26,7 @@ import { createKeymap, ACTIONS } from './keys.js';
 import { createTouch } from './touch.js';
 import { createGhost } from './ghost.js';
 import { createRiver } from './river.js';
+import { createBlood } from './blood.js';
 import { createWorldMap } from './worldmap.js';
 import { RIVER } from './world.js';
 
@@ -347,7 +348,8 @@ function impact(kind) {
   hitStop = Math.max(hitStop, kind === 'heavy' ? 0.09 : 0.05);
   shake = Math.max(shake, kind === 'heavy' ? 0.12 : 0.06);
 }
-const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT, world, onHit: impact });
+const blood = createBlood(world);   // spatter from the constable's lathi blows (METHODS §43)
+const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT, world, blood, onHit: impact });
 // punching pedestrians (METHODS §36): a small shake sells the impact
 // pedestrians who hit back (METHODS §37): two jabs a second; a jab that lands on you (still within reach, you in
 // front of them, and 70 % of the time; the rest glance off) costs 3–4 health (≈ 5 /s: a fight you can lose in
@@ -555,6 +557,7 @@ function frame() {
   }
   life.update(dt, t, rig.mode === 'third' && !drive.active ? rig.player.position : null, rig.mode === 'third' ? rig.player.position : camera.position);
   police.update(dt);
+  blood.update(dt, innerHeight * Math.min(devicePixelRatio, 1.5));
   cattle.update(dt);
   river.update(dt, t, camera);
   leafUniforms.uTime.value = t;

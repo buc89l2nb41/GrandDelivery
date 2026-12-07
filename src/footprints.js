@@ -28,7 +28,7 @@ function soleTexture() {
 /** the surface a print lands on: groundAt() is the walking height, but paving slabs, kerbs and steps sit a few
  *  cm above it, which hid the first prints. Ray down onto ground-level static meshes (collected once: plain,
  *  opaque, non-skinned meshes whose top is within street level), from just above the feet. */
-function makeSurfaceProbe(parent) {
+export function makeSurfaceProbe(parent) {
   let list = null;
   const ray = new THREE.Raycaster(), o = new THREE.Vector3(), dn = new THREE.Vector3(0, -1, 0), box = new THREE.Box3();
   return (x, y, z) => {

@@ -27,7 +27,7 @@ const DOWN = 1.8;                                    // seconds you lie on the g
 const GRIP = { pos: [0, 0.085, 0.02], rest: new THREE.Vector3(0.7, 0.15, 0.7).normalize(), strike: new THREE.Vector3(-0.35, 0.88, 0.3).normalize() };
 const _Y = new THREE.Vector3(0, 1, 0), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
 
-export function createPolice({ life, drive, rig, hud, game, audio, cattle, layout, world, onHit = () => {} }) {
+export function createPolice({ life, drive, rig, hud, game, audio, cattle, layout, world, blood = null, onHit = () => {} }) {
   const POST = { x: 3.3, z: layout.zMax - 6, yaw: Math.PI };
   const v = life.addPolice(POST.x, POST.z, POST.yaw);
   let heat = 0, mode = 'post', catchT = 0, msgCd = 0, seen = false, chaseT = 0, chaseD = 99;
@@ -217,6 +217,8 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     game.health -= 6 + Math.round(Math.random() * 2); game.sinceHit = 0;
     hud.hit(); audio.sfx('baton'); onHit('heavy');
     const p = rig.player.position;
+    // blood (§43): from the head / shoulder he struck, sprayed away from him; more once you are badly hurt
+    if (blood) blood.burst(p.x - (dx / d) * 0.08, 1.25 + Math.random() * 0.35, p.z - (dz / d) * 0.08, dx, dz, game.health < 40 ? 1.3 : 1);
     p.x += (dx / d) * 0.22; p.z += (dz / d) * 0.22; rig.pushOut(p);
     cop.strikes++;
     if (cop.strikes >= 4 && game.health > 0) {
