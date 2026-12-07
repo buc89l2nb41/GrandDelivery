@@ -71,7 +71,7 @@ export function createMelee({ rig, life, avatar, audio, police, drive, river, ca
     let best = null, bd = 1.9;
     const cop = police.footTarget && police.footTarget();
     for (const w of cop ? life.walkers.concat([cop]) : life.walkers) {
-      if (w.hidden || w.down) continue;
+      if (w.hidden || w.down || w.wet) continue;
       const dx = w.pos.x - p.x, dz = w.pos.z - p.z, d = Math.hypot(dx, dz);
       if (d < bd && (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / (d || 1) > 0.2) { bd = d; best = w; }
     }
@@ -83,7 +83,7 @@ export function createMelee({ rig, life, avatar, audio, police, drive, river, ca
     let best = null, bd = REACH;
     const cop = police.footTarget && police.footTarget();
     for (const w of cop ? life.walkers.concat([cop]) : life.walkers) {
-      if (w.hidden || w.down || w.busy) continue;
+      if (w.hidden || w.down || w.busy || w.wet) continue;
       const dx = w.pos.x - p.x, dz = w.pos.z - p.z, d = Math.hypot(dx, dz);
       if (d < bd && (dx * fx + dz * fz) / (d || 1) > CONE) { bd = d; best = w; }
     }

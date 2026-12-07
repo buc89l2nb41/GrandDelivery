@@ -11,7 +11,7 @@ import { loaders } from './materials.js';
 const FPS = 30;
 // bones whose per-frame transforms are also kept on the CPU (METHODS §41): props held in a hand follow the
 // instanced, GPU-skinned body exactly because they read the same baked frames
-const SOCKETS = ['hand_r', 'hand_l'];
+const SOCKETS = ['hand_r', 'hand_l', 'head'];   // head: a retching pedestrian's mouth (§52)
 
 const SKIN_GLSL = /* glsl */`
 attribute vec4 skinIndex; attribute vec4 skinWeight;
@@ -149,7 +149,12 @@ export class CrowdVariant {
 
   /** clip name + phase in [0,1): picks the two neighbouring baked rows and the blend between them */
   set(i, pos, yaw, scale, clip, phase, tilt = 0) {
-    if (tilt) {                       // knocked down (METHODS §36): tipped backwards about the feet, lifted by the back's depth
+    if (tilt < 0) {                   // swimming (§52): tipped FORWARD about the hips (0.95 m), like the player's swim tilt
+      const a = -tilt, H = 0.95 * scale;
+      _q.setFromAxisAngle(_up, yaw).multiply(_qt.setFromAxisAngle(_x, a));
+      _p.set(0, H - H * Math.cos(a), -H * Math.sin(a)).applyAxisAngle(_up, yaw).add(pos);
+      _m.compose(_p, _q, _s.setScalar(scale));
+    } else if (tilt) {                       // knocked down (METHODS §36): tipped backwards about the feet, lifted by the back's depth
       _q.setFromAxisAngle(_up, yaw).multiply(_qt.setFromAxisAngle(_x, -tilt));
       _p.copy(pos); _p.y += 0.13 * Math.sin(tilt);
       _m.compose(_p, _q, _s.setScalar(scale));

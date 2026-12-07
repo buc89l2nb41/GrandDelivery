@@ -360,6 +360,23 @@ const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout
 // pedestrians who hit back (METHODS §37): two jabs a second; a jab that lands on you (still within reach, you in
 // front of them, and 70 % of the time; the rest glance off) costs 3–4 health (≈ 5 /s: a fight you can lose in
 // ~20 s if you just stand there), flashes the HUD, nudges you back and shakes the camera
+// pedestrians in the river (§52): a splash where one falls in; retching on the steps after climbing out — the
+// heave is heard within 25 m, the stream pours from the crowd 'head' socket (8 cm ahead along the facing, 10 cm
+// down: on all fours the face points at the ground) into the same vomit pool as the player's
+const _hm = new THREE.Matrix4(), _hv = new THREE.Vector3();
+const nearPlayer = (w, r) => Math.hypot(w.pos.x - rig.player.position.x, w.pos.z - rig.player.position.z) < r;
+life.ground = (x, z) => rig.floorAt(x, z);
+life.hooks.splash = (w) => {
+  river.splash.burst(w.pos.x, w.pos.z, 1.0); river.ripples.spawn(w.pos.x, w.pos.z, 1.4, 1.8); river.ripples.spawn(w.pos.x, w.pos.z, 0.7, 1.1);
+  if (nearPlayer(w, 40)) audio.sfx('splash');
+};
+life.hooks.retch = (w) => { if (nearPlayer(w, 25)) audio.sfx('retch'); };
+life.hooks.spew = (w, dt, k) => {
+  if (!w.V.socket(w.idx, 'head', _hm)) return;
+  _hv.setFromMatrixPosition(_hm);
+  const fx = Math.sin(w.yaw), fz = Math.cos(w.yaw);
+  vomit.spew(_hv.x + fx * 0.08, _hv.y - 0.1, _hv.z + fz * 0.08, fx, fz, dt, k);
+};
 life.hooks.fight = () => hud.toast('맞은 행인이 덤벼듭니다!', 1.6);
 life.hooks.attack = (w) => {
   const p = rig.player.position, dx = p.x - w.pos.x, dz = p.z - w.pos.z, d = Math.hypot(dx, dz);

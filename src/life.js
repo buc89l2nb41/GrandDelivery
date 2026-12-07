@@ -179,6 +179,19 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     walkers.push({ ...person(k === 3), standing: true, clip: k % 2 ? 'chat' : 'idle', pos: new THREE.Vector3(-4.4 + Math.cos(a) * 0.8, 0, 31 + Math.sin(a) * 0.8), dir: 1, speed: 0, scale: R(0.97, 1.03), phase: R(0, 1), yaw: Math.atan2(-Math.cos(a), -Math.sin(a)) });
   }
 
+  // ---- people on the ghat steps and plaza (§52): stand / chat at a home spot facing the river; the only walkers
+  // that can end up in the water (punched or knocked off the steps). Heights follow ground(), set by main.js.
+  const GHAT = { x: [-14.5, 8], north: -172, water: -1.3, plazaZ: -168 };
+  for (let k = 0; k < 10; k++) {
+    const onSteps = k < 6, x = R(GHAT.x[0], GHAT.x[1]);
+    const z = onSteps ? GHAT.north - 0.27 - 0.55 * Math.floor(R(0, 3.6)) : R(-170.5, -166.5);
+    const yaw = Math.PI + R(-0.7, 0.7), clip = rng() < 0.3 ? 'chat' : 'idle';
+    walkers.push({ ...person(rng() < 0.4), standing: true, clip, pos: new THREE.Vector3(x, 0, z), dir: 1, speed: 0, scale: R(0.97, 1.03), phase: R(0, 1), yaw,
+      ghat: { x, z, yaw, clip } });
+  }
+  let ground = () => 0;
+  const TAU = Math.PI * 2;
+
   // ---- traffic ----
   const vehicles = [];
   // instanced GLB traffic (vehicles.js); null -> old merged box primitives, one Group per vehicle
@@ -217,7 +230,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   const tmp = new THREE.Vector3();
 
   // ---- gameplay hooks (drive.js / missions.js, METHODS §23) ----
-  const hooks = { attack() {}, fight() {} };          // set by main.js: a fighter's jab lands / a fight starts (§37)
+  const hooks = { attack() {}, fight() {}, splash() {}, retch() {}, spew() {} };   // + water / retching (§52)          // set by main.js: a fighter's jab lands / a fight starts (§37)
   let threat = null;                                   // {x, z, r}: a driven vehicle people step away from
   const LANE_X = [-4.9, -3.6, 3.6, 5.0];
   const nearestLane = (x) => LANE_X.reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
@@ -244,7 +257,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
    *  (3, fighters 4): above 0 they stagger back and either square up (fighters) or run; at 0 they go down.
    *  A fighter on guard blocks about a third of the jabs (never a hook). Returns 'block' | 'stagger' | 'down'. */
   function hurt(w, ax, az, dmg = 1) {
-    meet(w);
+    meet(w); w.retch = null;
     w.goal = null; w.pause = 0; w.resume = false; w.toX = undefined;
     if (w.fight && !w.stag && dmg < 2 && w.fight.t > 0.4 && rng() < 0.33) {
       w.stag = stagger(w, ax, az, 0.1, 0.06, 0.22, 'block');
@@ -279,7 +292,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   /** floored, falling away from (ax, az). opt.slide: how far the body is thrown (0.7 m for a punch); opt.car: run
    *  over (§48): no fighting back after it, they get up and run */
   function knock(w, ax, az, opt = {}) {
-    meet(w);
+    meet(w); w.retch = null;
     w.goal = null; w.pause = 0; w.resume = false; w.toX = undefined; w.flee = null; w.fight = null; w.stag = null;
     // a fighter gets up and comes at you again once; floored a second time, they have had enough and run (§40)
     w.downs = (w.downs || 0) + 1;
@@ -292,7 +305,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   /** everyone within radius (except `skip`) looks at (x, z) for a moment, then runs away from it */
   function scare(x, z, radius = 10, skip = null) {
     for (const w of walkers) {
-      if (w === skip || w.hidden || w.busy || w.down || w.fight || w.stag) continue;
+      if (w === skip || w.hidden || w.busy || w.down || w.fight || w.stag || w.wet || w.retch) continue;
       const d = Math.hypot(w.pos.x - x, w.pos.z - z);
       if (d > radius) continue;
       w.goal = null; w.pause = 0; w.resume = false;
@@ -336,6 +349,18 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       w.yaw = Math.atan2(f.ax - w.pos.x, f.az - w.pos.z);
       w.phase += dt / w.V.clips.idle.duration;
       w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', w.phase);
+      return;
+    }
+    if (w.ghat) {                                       // on the ghat: run along the plaza, away from the water (§52)
+      if (f.dir === undefined) f.dir = Math.sign(w.pos.x - f.ax) || 1;
+      const run = !!w.V.clips.run, sp = run ? 3.4 : 3.0;
+      w.pos.x += f.dir * sp * dt;
+      if (w.pos.x < -30 || w.pos.x > 9) { f.dir = -f.dir; w.pos.x = THREE.MathUtils.clamp(w.pos.x, -30, 9); }
+      w.pos.z += THREE.MathUtils.clamp(GHAT.plazaZ - w.pos.z, -dt * 1.5, dt * 1.5);
+      w.yaw = f.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      w.phase += (dt * sp) / ((run ? 2.38 : 1.35) * w.scale);
+      w.V.set(w.idx, w.pos, w.yaw, w.scale, run ? 'run' : 'walk', w.phase);
+      if ((f.t -= dt) <= 0) w.flee = null;
       return;
     }
     if (f.dir === undefined) f.dir = Math.sign(w.pos.z - f.az) || (rng() < 0.5 ? 1 : -1);
@@ -491,6 +516,79 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   }
   const setThreat = (t) => { threat = t; };
 
+  /**
+   * In the river (§52). Falling in (a punch or knockdown that ends over water ≥ 0.35 m deep) cancels whatever
+   * the person was doing: a splash (hooks.splash), 1.4 s of floundering in place (tread clip), then they make
+   * for the ghat steps (the nearest point on the step ~2.4 m into the water, x kept on the ghat): swimming where
+   * it is deep (swim clip, body tipped 1.0 rad forward about the hips, head at the surface), wading where they can
+   * stand (walk clip on the bed). Once their feet are on a step above the waterline they drop to all fours and
+   * retch (retchStep). Melee ignores people in the water; scare() leaves them alone.
+   */
+  function fallIn(w) {
+    w.down = w.stag = w.fight = w.flee = w.retch = null; w.pause = 0;
+    w.wet = { t: 0, flounder: 1.4 };
+    hooks.splash(w);
+  }
+  function waterStep(w, dt) {
+    const W = w.wet; W.t += dt;
+    const g = ground(w.pos.x, w.pos.z), depth = GHAT.water - g, deep = depth > 1.35;
+    if (W.t < W.flounder) {                            // came up spluttering
+      w.pos.y = deep ? GHAT.water - 1.45 + 0.05 * Math.sin(W.t * 9) : g;
+      w.phase += dt / (w.V.clips.tread ? w.V.clips.tread.duration : 2);
+      w.V.set(w.idx, w.pos, w.yaw, w.scale, w.V.clips.tread ? 'tread' : 'idle', w.phase);
+      return;
+    }
+    const ex = THREE.MathUtils.clamp(w.pos.x, GHAT.x[0], GHAT.x[1]), ez = GHAT.north - 1.5;
+    const dx = ex - w.pos.x, dz = ez - w.pos.z, d = Math.hypot(dx, dz) || 1e-3;
+    const sp = deep ? 0.9 : 0.8;
+    w.pos.x += (dx / d) * Math.min(d, sp * dt); w.pos.z += (dz / d) * Math.min(d, sp * dt);
+    w.yaw = Math.atan2(dx, dz);
+    const g2 = ground(w.pos.x, w.pos.z);
+    if (g2 >= GHAT.water + 0.2) {                      // climbed out, one step clear of the water
+      // on all fours the body spans ~1 m from hands to toes — longer than a 0.55 m tread, so facing up the steps
+      // the shins would hang in the air over the step below. Kneel ALONG the step instead, on the middle of its tread.
+      const k = Math.max(0, Math.floor((GHAT.north - w.pos.z) / 0.55));
+      w.pos.z = GHAT.north - (k + 0.5) * 0.55; w.yaw = rng() < 0.5 ? Math.PI / 2 : -Math.PI / 2;
+      w.wet = null; w.pos.y = ground(w.pos.x, w.pos.z);
+      w.retch = { t: 0, loops: rng() < 0.5 ? 2 : 3 };
+      return;
+    }
+    if (deep) {
+      w.pos.y = GHAT.water - 1.3;
+      w.phase += dt / (w.V.clips.swim ? w.V.clips.swim.duration : 1.3);
+      w.V.set(w.idx, w.pos, w.yaw, w.scale, w.V.clips.swim ? 'swim' : 'idle', w.phase, w.V.clips.swim ? -1.0 : 0);
+    } else {
+      w.pos.y = g2;
+      w.phase += (dt * sp) / (1.35 * w.scale);
+      w.V.set(w.idx, w.pos, w.yaw, w.scale, 'walk', w.phase);
+    }
+  }
+  /** on all fours bringing the river back up (§52): the 'retch' clip (1.8 s a loop, heave at 0.42) 2–3 times.
+   *  hooks.retch(w) on each heave (sound), hooks.spew(w, dt, k) through it (main.js pours from the head socket). */
+  function retchStep(w, dt) {
+    const Q = w.retch, L = w.V.clips.retch ? w.V.clips.retch.duration : 1.8;
+    const p0 = (Q.t / L) % 1; Q.t += dt; const p1 = (Q.t / L) % 1;
+    if (p0 < 0.4 && p1 >= 0.4) hooks.retch(w);
+    if (p1 > 0.41 && p1 < 0.6) hooks.spew(w, dt, 1.25 - Math.abs(p1 - 0.47) * 4);
+    w.V.set(w.idx, w.pos, w.yaw, w.scale, w.V.clips.retch ? 'retch' : 'idle', p1);
+    if (Q.t >= L * Q.loops) w.retch = null;
+  }
+  /** ghat folk at rest: walk back to their spot (after a fight, a run or a swim), then stand / chat there */
+  function homeStep(w, dt) {
+    const H = w.ghat, dx = H.x - w.pos.x, dz = H.z - w.pos.z, d = Math.hypot(dx, dz);
+    if (d > 0.25) {
+      const step = Math.min(d, 1.2 * dt);
+      w.pos.x += (dx / d) * step; w.pos.z += (dz / d) * step;
+      w.yaw = Math.atan2(dx, dz);
+      w.phase += (dt * 1.2) / (1.35 * w.scale);
+      w.V.set(w.idx, w.pos, w.yaw, w.scale, 'walk', w.phase);
+      return;
+    }
+    if (w.pause > 0) { w.pause -= dt; w.yaw = w.face; } else w.yaw += ((((H.yaw - w.yaw + Math.PI) % TAU) + TAU) % TAU - Math.PI) * Math.min(1, dt * 2);   // the short way round
+    w.phase += dt / w.V.clips[H.clip].duration;
+    w.V.set(w.idx, w.pos, w.yaw, w.scale, w.pause > 0 ? 'idle' : H.clip, w.phase);
+  }
+
   /** traffic police bike (police.js): white bike, rider in khaki; positioned by police.js like a driven car */
   function addPolice(x, z, yaw) {
     if (!fleet) return null;
@@ -508,10 +606,18 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     updateReclaim(dt, who);
     for (const w of walkers) {
       if (w.hidden) continue;                          // drawn as a vehicle rider instead
+      if (w.ghat) {                                    // ghat folk (§52): stand on the steps; fall in → swim out → retch
+        if (w.wet) { waterStep(w, dt); continue; }
+        const g = ground(w.pos.x, w.pos.z);
+        if (g < GHAT.water - 0.35) { fallIn(w); waterStep(w, dt); continue; }
+        w.pos.y = g;
+      }
       if (w.down) { downStep(w, dt); continue; }       // punched (§36)
       if (w.stag) { stagStep(w, dt); continue; }       // rocked by a punch (§40)
       if (w.fight) { fightStep(w, dt, player); continue; }   // hitting back (§37)
       if (w.flee) { fleeStep(w, dt); continue; }
+      if (w.retch) { retchStep(w, dt); continue; }
+      if (w.ghat) { homeStep(w, dt); continue; }
       if (w.goal) {                                    // an owner walking back to their vehicle
         const v = w.goal;
         const side = new THREE.Vector3(w.goalSide * (v.kind === 'auto' ? 1.1 : 0.8), 0, 0).applyAxisAngle(_up, v.yaw);
@@ -624,7 +730,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     if (fleet) fleet.flush();
     for (const V of Object.values(crowd)) V.flush();
   }
-  return { update, vehicles, walkers, crowd, crowdMaterial: mat, steal, alarm, knock, hurt, scare, hooks, borrowPassenger, board, release, setThreat, abandon, addPolice,
+  return { update, vehicles, walkers, crowd, crowdMaterial: mat, set ground(f) { ground = f; }, steal, alarm, knock, hurt, scare, hooks, borrowPassenger, board, release, setThreat, abandon, addPolice,
     set onEvent(f) { onEvent = f; } };
 }
 

@@ -747,7 +747,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   }
 
   return {
-    group, ferry, pre, update, hint, reset, flowAt, rubbish, splash, wetness: wetU, prints,
+    group, ferry, pre, update, hint, reset, flowAt, rubbish, splash, ripples, wetness: wetU, prints,
     get swimming() { return st.swim; },
     get submerged() { return st.sub > 0.5; },
     /** on all fours bringing up river water (§51); retchPhase = position in the 1.8 s 'retch' clip (0..1) */
