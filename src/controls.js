@@ -173,7 +173,7 @@ export class CameraRig {
       if (this.mode === 'free') { this.yaw -= rx * 2.2 * dt; this.pitch = THREE.MathUtils.clamp(this.pitch - ry * 1.6 * dt, -1.5, 1.5); }
       else { this.camYaw -= rx * 2.6 * dt * this.sens; this.camPitch = THREE.MathUtils.clamp(this.camPitch - ry * 1.6 * dt, -0.9, 0.5); this.sinceDrag = 0; }
     }
-    const MAP = { 0: 'KeyF', 2: 'KeyG', 3: 'KeyE', 8: 'KeyX', 9: 'Escape', 12: 'KeyC', 11: 'KeyR', 10: 'Space', 13: 'KeyM' };
+    const MAP = { 0: 'KeyF', 2: 'KeyG', 3: 'KeyE', 5: 'KeyV', 8: 'KeyX', 9: 'Escape', 12: 'KeyC', 11: 'KeyR', 10: 'Space', 13: 'KeyM' };
     for (const [i, code] of Object.entries(MAP)) {
       const now = b(+i), was = !!this.padPrev[i];
       if (now !== was) emitKey(now ? 'keydown' : 'keyup', code);

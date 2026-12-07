@@ -232,6 +232,68 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       w.face = Math.atan2(x - w.pos.x, z - w.pos.z);   // models face +z
     }
   }
+  /** punched (METHODS §36): face the attacker, fall over backwards sliding away from them, lie still, get up
+   *  and run. `down.t` drives it in update(). */
+  function knock(w, ax, az) {
+    w.goal = null; w.pause = 0; w.resume = false; w.toX = undefined; w.flee = null;
+    w.yaw = Math.atan2(ax - w.pos.x, az - w.pos.z);
+    const d = Math.hypot(w.pos.x - ax, w.pos.z - az) || 1;
+    w.down = { t: 0, ax, az, ux: (w.pos.x - ax) / d, uz: (w.pos.z - az) / d, x0: w.pos.x, z0: w.pos.z, lie: R(2.8, 4.2) };
+  }
+  /** everyone within radius (except `skip`) looks at (x, z) for a moment, then runs away from it */
+  function scare(x, z, radius = 10, skip = null) {
+    for (const w of walkers) {
+      if (w === skip || w.hidden || w.busy || w.down) continue;
+      const d = Math.hypot(w.pos.x - x, w.pos.z - z);
+      if (d > radius) continue;
+      w.goal = null; w.pause = 0; w.resume = false;
+      w.flee = { t: R(4, 7), delay: R(0.1, 0.4) + d * 0.04, ax: x, az: z };
+    }
+  }
+  /** start running away from (ax, az) along the footpath: down the street, away from that point */
+  function fleeStep(w, dt) {
+    const f = w.flee;
+    if (f.delay > 0) {                                  // startled: turn to look first
+      f.delay -= dt;
+      w.yaw = Math.atan2(f.ax - w.pos.x, f.az - w.pos.z);
+      w.phase += dt / w.V.clips.idle.duration;
+      w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', w.phase);
+      return;
+    }
+    if (f.dir === undefined) f.dir = Math.sign(w.pos.z - f.az) || (rng() < 0.5 ? 1 : -1);
+    const sp = 3.0;
+    w.pos.z = wrap(w.pos.z + f.dir * sp * dt);
+    const lx = nearestLane(w.pos.x);
+    w.pos.x += THREE.MathUtils.clamp(lx - w.pos.x, -dt * 1.2, dt * 1.2);
+    w.yaw = f.dir > 0 ? 0 : Math.PI;
+    w.phase += (dt * sp) / (1.35 * w.scale);            // the walk clip sped up: a hurried trot
+    w.V.set(w.idx, w.pos, w.yaw, w.scale, 'walk', w.phase);
+    f.t -= dt;
+    if (f.t <= 0) { w.flee = null; w.standing = false; w.clip = 'walk'; w.dir = f.dir; w.speed = w.speed > 0.5 ? w.speed : R(1.1, 1.4); }
+  }
+  function downStep(w, dt) {
+    const D = w.down;
+    D.t += dt;
+    const FALL = 0.5, UP = 0.8, ease = (u) => u * u * (3 - 2 * u);
+    let tilt;
+    if (D.t < FALL) {                                   // knocked back: accelerating topple, slide 0.7 m
+      const u = D.t / FALL;
+      tilt = 1.45 * u * u;
+      const s = 0.7 * (1 - (1 - u) * (1 - u));
+      w.pos.x = D.x0 + D.ux * s; w.pos.z = D.z0 + D.uz * s;
+    } else if (D.t < FALL + D.lie) {                    // on the ground, a small bounce at impact
+      const k = D.t - FALL;
+      tilt = 1.45 + 0.08 * Math.exp(-k * 9) * Math.sin(k * 30);
+    } else if (D.t < FALL + D.lie + UP) {               // gets back up
+      tilt = 1.45 * (1 - ease((D.t - FALL - D.lie) / UP));
+    } else {
+      w.down = null;
+      w.flee = { t: R(6, 9), delay: 0, ax: D.ax, az: D.az };
+      w.standing = false;
+      return;
+    }
+    w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', 0.1, tilt);
+  }
   /** a rider gets off: stands beside the vehicle staring at it, then walks off to the nearest footpath */
   function eject(v, r, k) {
     const side = k % 2 ? 1 : -1;
@@ -339,6 +401,8 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     updateReclaim(dt, who);
     for (const w of walkers) {
       if (w.hidden) continue;                          // drawn as a vehicle rider instead
+      if (w.down) { downStep(w, dt); continue; }       // punched (§36)
+      if (w.flee) { fleeStep(w, dt); continue; }
       if (w.goal) {                                    // an owner walking back to their vehicle
         const v = w.goal;
         const side = new THREE.Vector3(w.goalSide * (v.kind === 'auto' ? 1.1 : 0.8), 0, 0).applyAxisAngle(_up, v.yaw);
@@ -428,7 +492,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     if (fleet) fleet.flush();
     for (const V of Object.values(crowd)) V.flush();
   }
-  return { update, vehicles, walkers, crowd, crowdMaterial: mat, steal, alarm, borrowPassenger, board, release, setThreat, abandon, addPolice,
+  return { update, vehicles, walkers, crowd, crowdMaterial: mat, steal, alarm, knock, scare, borrowPassenger, board, release, setThreat, abandon, addPolice,
     set onEvent(f) { onEvent = f; } };
 }
 

@@ -116,8 +116,12 @@ export class CrowdVariant {
   }
 
   /** clip name + phase in [0,1): picks the two neighbouring baked rows and the blend between them */
-  set(i, pos, yaw, scale, clip, phase) {
-    _m.compose(pos, _q.setFromAxisAngle(_up, yaw), _s.setScalar(scale));
+  set(i, pos, yaw, scale, clip, phase, tilt = 0) {
+    if (tilt) {                       // knocked down (METHODS §36): tipped backwards about the feet, lifted by the back's depth
+      _q.setFromAxisAngle(_up, yaw).multiply(_qt.setFromAxisAngle(_x, -tilt));
+      _p.copy(pos); _p.y += 0.13 * Math.sin(tilt);
+      _m.compose(_p, _q, _s.setScalar(scale));
+    } else _m.compose(pos, _q.setFromAxisAngle(_up, yaw), _s.setScalar(scale));
     this.mesh.setMatrixAt(i, _m);
     const c = this.clips[clip] || this.clips.idle;
     const f = (((phase % 1) + 1) % 1) * (c.frames - 1);
@@ -132,6 +136,7 @@ export class CrowdVariant {
   }
 }
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+const _qt = new THREE.Quaternion(), _x = new THREE.Vector3(1, 0, 0), _p = new THREE.Vector3();
 
 /** loads /chars/<name>.glb for each variant; resolves to { name: CrowdVariant } */
 export async function loadCrowd(spec, setupMaterial) {

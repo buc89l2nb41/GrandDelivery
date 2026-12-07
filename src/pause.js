@@ -36,7 +36,7 @@ export function createPause({ save, jobs, onSettings, onReset, keymap = null, ac
   el.innerHTML = `<div class="box">
     <h1>일시정지</h1><div class="sub">विराम · Esc로 계속</div>
     <h2>조작</h2>
-    <div class="keys">WASD 이동 · Shift 달리기<br>F 차량 타기/내리기<br>G 경적 (앞사람이 비켜요)<br>E 차이 · 소 · 나룻배 · 손펌프<br>Space 점프 · M 전체 지도<br>
+    <div class="keys">WASD 이동 · Shift 달리기<br>F 차량 타기/내리기<br>G 경적 (앞사람이 비켜요)<br>E 차이 · 소 · 나룻배 · 손펌프<br>Space 점프 · M 전체 지도<br>V / 클릭 때리기<br>
       X 미션 포기 · R 다시 도전<br>C 자유 카메라 · 1–4 프리셋<br>U HUD 숨김 · H 룩 튜닝<br>게임패드: 왼스틱 이동, RT/LT 가속·브레이크, A 타기, X 경적, Y 상호작용</div>
     <h2>사이드 잡 기록</h2><table class="rec"></table>
     <h2>설정</h2>

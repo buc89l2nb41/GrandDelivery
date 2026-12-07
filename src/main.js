@@ -21,6 +21,7 @@ import { createAudio } from './audio.js';
 import { loadSave, writeSave, clearSave } from './save.js';
 import { createPause } from './pause.js';
 import { createPolice } from './police.js';
+import { createMelee } from './melee.js';
 import { createKeymap, ACTIONS } from './keys.js';
 import { createTouch } from './touch.js';
 import { createGhost } from './ghost.js';
@@ -333,6 +334,8 @@ function objective() {
   return missions.objective() || (markerA.visible ? { x: PICKUP.x, z: PICKUP.z, color: '#f2a23a' } : markerB.visible ? { x: game.drop.x, z: game.drop.z, color: '#4fc3f7' } : worldmap.waypoint);
 }
 const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT });
+// punching pedestrians (METHODS §36): a small shake sells the impact
+const melee = createMelee({ rig, life, avatar, audio, police, drive, river, canvas: renderer.domElement, isPaused: () => pause.open, onHit: () => { shake = Math.max(shake, 0.06); } });
 life.onEvent = (type) => { if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2); };
 const keymap = createKeymap(save.settings, () => persist());
 const touch = createTouch(rig, new URLSearchParams(location.search).has('touch'));
@@ -415,7 +418,7 @@ function respawn() {
 
 function updateGame(dt) {
   const playing = rig.mode === 'third';
-  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · Shift 달리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'C 키: 캐릭터로 플레이 · 1–4 카메라 프리셋 · Esc 메뉴');
+  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · Shift 달리기 · V 때리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'C 키: 캐릭터로 플레이 · 1–4 카메라 프리셋 · Esc 메뉴');
   if (!playing) return;
   const p = rig.player.position;
   if (missions.active) {
@@ -509,7 +512,7 @@ function frame() {
   if (avatar) {
     if (drive.active) { avatar.play('ride', 0.2); avatar.actions.ride.timeScale = 1; avatar.mixer.update(dt); }
     else if (river.riding) { avatar.play('sit', 0.3); avatar.actions.sit.timeScale = 1; avatar.mixer.update(dt); }
-    else if (rig.player.visible) avatar.update(dt, rig.moveSpeed, river.swimming, rig.airborne);
+    else if (rig.player.visible) { avatar.update(dt, rig.moveSpeed, river.swimming, rig.airborne); melee.update(dt); }
   }
   else {
     walkPhase += dt * rig.moveSpeed * 3.4;
@@ -583,4 +586,4 @@ window.addEventListener('resize', () => {
 });
 
 // Debug/automation handle (used for look-dev from the agent's browser session)
-window.app = { avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river, worldmap };
+window.app = { melee, avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river, worldmap };

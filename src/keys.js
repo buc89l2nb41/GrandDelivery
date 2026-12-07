@@ -7,7 +7,7 @@ export const ACTIONS = [
   ['forward', 'KeyW', '앞으로 / 가속'], ['back', 'KeyS', '뒤로 / 브레이크'], ['left', 'KeyA', '왼쪽'], ['right', 'KeyD', '오른쪽'],
   ['run', 'ShiftLeft', '달리기'], ['vehicle', 'KeyF', '차량 타기·내리기'], ['horn', 'KeyG', '경적'], ['use', 'KeyE', '상호작용 (차이·소·배·펌프)'],
   ['abandon', 'KeyX', '미션 포기'], ['retry', 'KeyR', '다시 도전'], ['camera', 'KeyC', '자유/3인칭 카메라'],
-  ['jump', 'Space', '점프'], ['map', 'KeyM', '전체 지도'],
+  ['jump', 'Space', '점프'], ['map', 'KeyM', '전체 지도'], ['attack', 'KeyV', '때리기'],
 ];
 const DEFAULT = Object.fromEntries(ACTIONS.map(([a, c]) => [a, c]));
 
