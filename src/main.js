@@ -670,6 +670,47 @@ function downAnim(dt) {
   avatar.mixer.update(dt);
 }
 const _mh = new THREE.Vector3(), _mp = new THREE.Vector3();
+// riding a cow (§64): both hands on its hump. The 'saddle' clip leans forward with the arms reaching down to about
+// the right place; this two-bone IK then puts each wrist exactly beside the hump top every frame, so the hands
+// stay on it as the cow's walk rocks the hump and the rider. Target = the cow's hump bone + (±0.12, 0.33, 0.0) m
+// in the cow's frame (its top surface is ~0.3 m above the bone, measured with a raycast); elbows bend outward and
+// back (pole). Analytic: the elbow goes where the upper-arm and forearm lengths meet (law of cosines) on the
+// pole side, then each bone is turned (world-space shortest rotation) to point at its new child position.
+const IK = { S: new THREE.Vector3(), E: new THREE.Vector3(), H: new THREE.Vector3(), T: new THREE.Vector3(), P: new THREE.Vector3(),
+  d: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), q: new THREE.Quaternion(), qw: new THREE.Quaternion(), qp: new THREE.Quaternion(), cq: new THREE.Quaternion() };
+const armBones = avatar ? ['l', 'r'].map((s) => ['upperarm_', 'lowerarm_', 'hand_'].map((n) => avatar.root.getObjectByName(n + s))) : [];
+function turnBone(bone, from, to) {
+  IK.q.setFromUnitVectors(from.normalize(), to.normalize());
+  bone.getWorldQuaternion(IK.qw).premultiply(IK.q);
+  bone.parent.getWorldQuaternion(IK.qp);
+  bone.quaternion.copy(IK.qp.invert().multiply(IK.qw));
+  bone.updateMatrixWorld(true);
+}
+function armIK([up, lo, hand], T, pole) {
+  if (!up || !lo || !hand) return;
+  const { S, E, H, d, a, b, P } = IK;
+  up.getWorldPosition(S); lo.getWorldPosition(E); hand.getWorldPosition(H);
+  const la = S.distanceTo(E), lb = E.distanceTo(H);
+  d.subVectors(T, S); const dist = THREE.MathUtils.clamp(d.length(), 0.05, (la + lb) * 0.999); d.normalize();
+  const x = (la * la - lb * lb + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, la * la - x * x));
+  P.copy(pole).addScaledVector(d, -pole.dot(d)).normalize();
+  const elbow = a.copy(S).addScaledVector(d, x).addScaledVector(P, h);
+  turnBone(up, b.subVectors(E, S), elbow.sub(S));
+  lo.getWorldPosition(E); hand.getWorldPosition(H);
+  turnBone(lo, a.subVectors(H, E), b.subVectors(T, E));
+}
+const _ht = new THREE.Vector3(), _hp = new THREE.Vector3();
+function gripHump(cow) {
+  const hb = cow && (cow.humpBone || (cow.humpBone = cow.root.getObjectByName('hump')));
+  if (!hb || !armBones.length) return;
+  rig.player.updateMatrixWorld(true);
+  cow.root.getWorldQuaternion(IK.cq);
+  armBones.forEach((bones, i) => {
+    const sd = i === 0 ? 1 : -1;                                  // 'l' is the rider's (and cow's) +x
+    hb.getWorldPosition(_ht).add(_hp.set(0.12 * sd, 0.33, 0.0).applyQuaternion(IK.cq));
+    armIK(bones, _ht, _hp.set(sd, -0.35, -0.6).applyQuaternion(IK.cq));
+  });
+}
 /** you, hit by a vehicle (§59; the same three stages as a pedestrian, §58): the impact spray is in the hit
  *  itself; here, as the head lands (0.75 of the 0.55 s 'fall' clip, downAnim) a lower spray from the head bone,
  *  then while you lie (until 'getup' starts, the last 1.1 s) a pool that grows under the head. Without the
@@ -732,6 +773,7 @@ function frame() {
     if (drive.active) {                                   // on a cow: the 'saddle' clip (§62)
       const clip = drive.kind === 'cow' && avatar.actions.saddle ? 'saddle' : 'ride';
       avatar.play(clip, 0.2); avatar.actions[clip].timeScale = 1; avatar.mixer.update(dt);
+      if (clip === 'saddle') gripHump(drive.vehicle.cow);
     }
     else if (river.riding) { avatar.play('sit', 0.3); avatar.actions.sit.timeScale = 1; avatar.mixer.update(dt); }
     else if (rig.downInfo && rig.downTilt > 0 && avatar.actions.fall) downAnim(dt);

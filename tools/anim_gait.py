@@ -385,7 +385,9 @@ def pose_saddle(rig, t):
         legs(rig, D, s_, 30, 50 + 3 * br, 12, out=18)
         D["calf_" + s_] = rig.side(4, s_) @ rig.fwd(30 - 50 - 3 * br)     # shins hang close to the flanks
         D["foot_" + s_] = D["ball_" + s_] = rig.side(2, s_) @ rig.fwd(12)
-    upper_body(rig, D, lean=10, head_nod=-6, arm={"l": (55, 30, 6), "r": (55, 30, 6)}, breathe=0.6 * br,
+    # leaning well forward with the arms reaching down-forward to the hump (§64: the game's arm IK then puts the
+    # hands exactly on it; this keeps the elbows and shoulders close to the solved pose so the IK bend is small)
+    upper_body(rig, D, lean=26, head_nod=-14, arm={"l": (30, 18, 2), "r": (30, 18, 2)}, breathe=0.6 * br,
                head_twist=14 * math.sin(2 * math.pi * t / 5))
     D["pelvis"] = I
     return D, -rig.U * 0.3
