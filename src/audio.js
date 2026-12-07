@@ -9,7 +9,7 @@
 //   train    low rumble + a three-note horn, both positioned at the nearest carriage (panned)
 //   radio    (§25.1) a chai-stall radio: tanpura-like drone, a plucked melody in an original pentatonic
 //            pattern and a light 8-beat hand-drum loop, scheduled ahead of time, positioned at the stall
-//   sfx      short one-shots: coin, crash, start, fail, ping, pet, buy, record, whistle
+//   sfx      short one-shots: coin, crash, start, fail, ping, pet, buy, record, whistle, splash, stroke, wash
 // Positions are in street space (the same space as rig.player / the camera, both children of `world`).
 export function createAudio() {
   let ctx = null, master = null, noise = null;
@@ -142,6 +142,9 @@ export function createAudio() {
     pet() { tone('sine', 660, 880, 0.25, 0.12); tone('sine', 880, 990, 0.3, 0.1, 0.12); },
     buy() { tone('triangle', 740, 740, 0.08, 0.15); tone('triangle', 988, 988, 0.15, 0.15, 0.07); },
     record() { [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.22, 0.2, i * 0.1)); },
+    splash() { burst(0.6, 0.55, 1400); burst(0.9, 0.3, 500, 0.08); tone('sine', 180, 60, 0.25, 0.25); },
+    stroke() { burst(0.32, 0.12, 700 + Math.random() * 300); },
+    wash() { for (let i = 0; i < 4; i++) burst(0.18, 0.18, 2200, i * 0.16); },
     whistle() { for (let i = 0; i < 6; i++) tone('sine', i % 2 ? 2350 : 2700, i % 2 ? 2350 : 2700, 0.07, 0.12, i * 0.07); tone('sine', 2600, 2500, 0.5, 0.1, 0.45); },
   };
 

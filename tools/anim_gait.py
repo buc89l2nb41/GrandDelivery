@@ -7,7 +7,10 @@ pose-bone quaternions with   basis = Rrest⁻¹ · Dparent⁻¹ · Dbone · Rres
 where Rrest is the bone's rest orientation in armature space and D are the accumulated world deltas.
 So the same code works for any MakeHuman body (any height/weight) and any bone roll.
 
-Clips: idle, walk (1.0 s), run (0.66 s), sit (chair), ride (motorbike), chat (gesturing idle).
+Clips: idle, walk (1.0 s), run (0.66 s), sit (chair), ride (motorbike), chat (gesturing idle),
+swim (breaststroke, 1.3 s) and tread (treading water, 2.0 s). The two water clips are authored with the body
+*upright*; the game tips the whole avatar forward about its hips (METHODS §28.4), so "arms overhead" here is
+"arms reaching forward" in the water and "thigh forward" is "knees drawn down under the body".
 All loops start == end so three.js LoopRepeat is seamless. Root stays static (in-place clips).
 """
 import bpy, math
@@ -189,6 +192,54 @@ def pose_sit(rig, t, ride=False):
     return D, -rig.U * drop
 
 
+def keyed(p, frames):
+    """cosine-eased interpolation of tuples over a looping phase. frames = [(t, (v0, v1, ...)), ...], t ascending
+    in [0,1); the last frame wraps round to the first."""
+    n = len(frames)
+    for i in range(n):
+        t0, a = frames[i]
+        t1, b = frames[(i + 1) % n]
+        if i == n - 1:
+            t1 += 1.0
+        q = p if p >= t0 else p + 1.0
+        if t0 <= q < t1 or i == n - 1:
+            u = (q - t0) / (t1 - t0)
+            u = 0.5 - 0.5 * math.cos(math.pi * min(1.0, max(0.0, u)))
+            return tuple(x + (y - x) * u for x, y in zip(a, b))
+    return frames[0][1]
+
+
+def pose_swim(rig, p):
+    """breaststroke: pull (0-0.3) -> insweep (0.3-0.45) -> arms shoot forward while the legs recover and kick
+    (0.45-0.75) -> glide. Arm tuple = (swing, flex, out); leg tuple = (thigh, knee, foot, out)."""
+    D = {}
+    sw, fl, out = keyed(p, [(0.0, (165, 4, 12)), (0.28, (115, 14, 52)), (0.42, (60, 38, 30)),
+                            (0.6, (165, 6, 10)), (0.85, (168, 2, 10))])
+    th, kn, ft, lo = keyed(p, [(0.0, (0, 4, -38, 8)), (0.38, (4, 20, -30, 12)), (0.6, (38, 112, 18, 26)),
+                               (0.74, (-2, 6, -40, 14)), (0.9, (0, 4, -38, 8))])
+    for s in ("l", "r"):
+        legs(rig, D, s, th, kn, ft, out=lo)
+    lift = math.exp(-((p - 0.36) ** 2) / 0.012)            # chest rises to breathe at the end of the pull
+    D["pelvis"] = I
+    upper_body(rig, D, lean=-6 - 10 * lift, head_nod=-52 - 8 * lift,
+               arm={"l": (sw, fl, out), "r": (sw, fl, out)})
+    return D, Vector()
+
+
+def pose_tread(rig, p):
+    """treading water: sculling hands at chest height, alternating egg-beater legs."""
+    D = {}
+    c = math.cos(2 * math.pi * p)
+    sn = math.sin(2 * math.pi * p)
+    legs(rig, D, "l", 42 + 12 * c, 85 + 30 * sn, 10, out=28)
+    legs(rig, D, "r", 42 - 12 * c, 85 - 30 * sn, 10, out=28)
+    D["pelvis"] = I
+    sc = math.sin(4 * math.pi * p)
+    upper_body(rig, D, lean=4, head_nod=-6, head_twist=10 * math.sin(2 * math.pi * p),
+               arm={"l": (38, 40, 40 + 14 * sc), "r": (38, 40, 40 - 14 * sc)})
+    return D, Vector()
+
+
 CLIPS = {
     # name: (seconds, fn(rig, phase01, t_seconds))
     "idle": (7.5, lambda r, p, t: pose_idle(r, t)),
@@ -197,6 +248,8 @@ CLIPS = {
     "sit":  (7.5, lambda r, p, t: pose_sit(r, t)),
     "ride": (5.0, lambda r, p, t: pose_sit(r, t, ride=True)),
     "chat": (5.0, lambda r, p, t: pose_idle(r, t, chat=True)),
+    "swim": (1.3, lambda r, p, t: pose_swim(r, p)),
+    "tread": (2.0, lambda r, p, t: pose_tread(r, p)),
 }
 
 

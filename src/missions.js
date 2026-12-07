@@ -7,8 +7,10 @@
 //   chai   चाय रेस     on a motorbike, hand out chai at five stalls along the street against the clock
 //   cow    गौरी को घर  a cow startled by the train horn wanders off; walk up, calm her, lead her home
 //   trial  टाइम ट्रायल  north end to south end through five gates; gold / silver / bronze times
+//   river  नदी पार     take medicine across the river: ferry (₹30, slow) or swim (quick, but the water is filthy)
 import * as THREE from 'three';
 import { createMarker } from './hud.js';
+import { RIVER } from './world.js';
 
 const NEED_TEXT = { auto: '오토릭샤가 필요해요 — 근처 오토에서 F', bike: '오토바이가 필요해요 — 근처 오토바이에서 F', foot: '걸어서만 할 수 있어요 — F로 내리세요' };
 
@@ -21,6 +23,7 @@ const SCORE = {
   chai: { better: 'hi', of: (J) => J.timer, fmt: (v) => `${v.toFixed(1)}초 남김` },
   cow: { better: 'lo', of: (J) => 150 - J.timer, fmt: (v) => `${v.toFixed(1)}초` },
   trial: { better: 'lo', of: (J) => J.t, fmt: (v) => `${v.toFixed(1)}초` },
+  river: { better: 'lo', of: (J) => 90 - J.timer, fmt: (v) => `${v.toFixed(1)}초` },
 };
 
 export function createMissions({ world, life, cattle, drive, rig, hud, game, save = { records: {} }, ghost: ghostObj = null, onChange = () => {}, onEvent = () => {} }) {
@@ -170,6 +173,31 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
           }
         }
         J.lastZ = z;
+        return 'run';
+      },
+    },
+    {
+      id: 'river', color: '#4dd0e1', at: { x: -2.5, z: RIVER.plaza - 1.5 }, need: 'foot',
+      title: '강 건너 약 배달', hi: 'नदी पार — दवा पहुँचाओ', tag: 'SIDE JOB · नदी',
+      begin(J) {
+        J.drop = { x: -24, z: RIVER.south - 14.5, name: '빨래터 아저씨' };
+        J.ghat = { x: (RIVER.farGhat[0] + RIVER.farGhat[1]) / 2, z: RIVER.south + 1.5 };
+        J.stage = 0; J.timer = 90; J.toxic0 = game.toxic || 0;
+        hud.toast('건너편 빨래터에 약을 전해 주세요 — 나룻배(₹30) 또는 수영', 3);
+        return true;
+      },
+      steps: (J) => ['강 건너기 — 나룻배는 느리고, 수영은 빠르지만 물이 더러워요', `${J.drop.name}께 약 전하기`, '보상 받기'],
+      target: (J) => (J.stage === 0 ? J.ghat : J.drop),
+      tick(J, dt) {
+        J.timer -= dt;
+        hud.setTimer(`남은 시간 ${fmt(J.timer)}`);
+        if (J.timer <= 0) return fail(J, '시간 초과… 약이 늦었어요');
+        if (J.stage === 0 && P().z < RIVER.south + 2.6 && P().y > RIVER.water) { J.stage = 1; hud.toast('건너편 도착! 빨래터로', 1.6); }
+        if (J.stage === 1 && near(P(), J.drop, 1.9)) {
+          J.reward = 200 + Math.round(J.timer * 3);
+          J.msg = (game.toxic || 0) > J.toxic0 + 5 ? `약 전달 완료 (몸은 좀 씻어야겠어요)  +₹${J.reward}` : `약 전달 완료!  +₹${J.reward}`;
+          return 'win';
+        }
         return 'run';
       },
     },

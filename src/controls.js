@@ -36,6 +36,13 @@ export class CameraRig {
     this.padPrev = [];
     this.drive = null;        // vehicle being driven (drive.js): WASD steers it, camera chases it
     this.sinceDrag = 99;
+    // world hooks (main.js fills them from the river module, METHODS §28.3): walkable x range at a given z,
+    // floor height under the camera boom, on-foot speeds [walk, run] (water is slower) and a lock while
+    // the player rides the ferry
+    this.bounds = () => [-5.5, 10.8];
+    this.floorAt = () => 0;
+    this.speeds = null;
+    this.locked = false;
 
     let dragging = false, lx = 0, ly = 0;
     dom.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; dom.setPointerCapture(e.pointerId); });
@@ -71,7 +78,7 @@ export class CameraRig {
       this.mode = 'third';
       this.player.visible = true;
       this.player.position.set(this.camera.position.x, 0, this.camera.position.z - 4);
-      this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, -5.5, 10.8);
+      this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, ...this.bounds(this.player.position.z));
       this.camYaw = this.yaw;
     } else {
       this.mode = 'free';
@@ -90,7 +97,8 @@ export class CameraRig {
       if (side * d <= 1e-4) return Infinity;
       return (plane - p) / d;
     };
-    len = Math.min(len, hit(pivot.x, dir.x, -5.7, -1) - 0.25, hit(pivot.x, dir.x, 12, 1) - 0.25, hit(pivot.y, dir.y, 0.35, -1));
+    const wallL = this.bounds(pivot.z)[0] - 0.2, floor = this.floorAt(pivot.x, pivot.z) + 0.35;
+    len = Math.min(len, hit(pivot.x, dir.x, wallL, -1) - 0.25, hit(pivot.x, dir.x, 12, 1) - 0.25, hit(pivot.y, dir.y, floor, -1));
     len = Math.max(0.35, len);
     this.boom = this.boom === undefined ? len : len < this.boom ? len : this.boom + (len - this.boom) * Math.min(1, dt * 3);
     return this.boom;
@@ -168,16 +176,17 @@ export class CameraRig {
       this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
     } else {
       // walk 1.6 m/s, run 5 m/s (Shift); the avatar matches clip playback rate to this speed
-      const sp = (a.fast ? 5.0 : 1.6) * dt;
+      const [vWalk, vRun] = this.speeds || [1.6, 5.0];
+      const sp = (a.fast ? vRun : vWalk) * dt;
       const fwd = new THREE.Vector3(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw));
       const right = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
-      const mv = fwd.multiplyScalar(a.f).addScaledVector(right, a.r);
-      this.moveSpeed = mv.lengthSq() > 0 ? (a.fast ? 5.0 : 1.6) : 0;
+      const mv = this.locked ? fwd.set(0, 0, 0) : fwd.multiplyScalar(a.f).addScaledVector(right, a.r);
+      this.moveSpeed = mv.lengthSq() > 0 ? (a.fast ? vRun : vWalk) : 0;
       this.player.rotation.z = 0;   // drive.js leans the rider with the bike
       if (mv.lengthSq() > 0) {
         mv.normalize();
         this.player.position.addScaledVector(mv, sp);
-        this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, -5.5, 10.8);
+        this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, ...this.bounds(this.player.position.z));
         const target = Math.atan2(mv.x, mv.z); // character model faces +z
         let d = target - this.player.rotation.y;
         d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -185,10 +194,11 @@ export class CameraRig {
       }
       const right2 = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).multiplyScalar(0.6); // over-the-shoulder
       const pivot = this.player.position.clone().add(new THREE.Vector3(0, 1.6, 0)).add(right2);
-      pivot.x = THREE.MathUtils.clamp(pivot.x, -5.5, 11.8);
+      const bx = this.bounds(pivot.z);
+      pivot.x = THREE.MathUtils.clamp(pivot.x, bx[0], bx[1] + 1);
       const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch));
       this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, 4.2, dt));
-      this.camera.position.y = Math.max(0.4, this.camera.position.y);
+      this.camera.position.y = Math.max(this.floorAt(this.camera.position.x, this.camera.position.z) + 0.4, this.camera.position.y);
       this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
     }
   }

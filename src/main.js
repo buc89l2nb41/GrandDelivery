@@ -24,6 +24,7 @@ import { createPolice } from './police.js';
 import { createKeymap, ACTIONS } from './keys.js';
 import { createTouch } from './touch.js';
 import { createGhost } from './ghost.js';
+import { createRiver } from './river.js';
 
 // ---------- tunable look (defaults = current best match to the reference mood) ----------
 const params = {
@@ -277,6 +278,10 @@ function applySettings(st, changed) {
   }
 }
 applySettings(save.settings);
+// ---------- the river: swimming, contamination, ferry (METHODS §28) ----------
+let boatman = null;
+try { boatman = new Avatar(await loadCharacter('crowd_m2', setupMaterial)); } catch (e) { console.warn('boatman GLB failed', e); }
+const river = createRiver({ world, rig, drive, hud, game, audio, setupMaterial, avatar, boatman, isPaused: () => pause.open });
 const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT });
 life.onEvent = (type) => { if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2); };
 const keymap = createKeymap(save.settings, () => persist());
@@ -327,7 +332,7 @@ function interactHint() {
   const p = rig.player.position;
   if (Math.hypot(p.x - CHAI.x, p.z - CHAI.z) < 2.2) return `E: 차이 한 잔 ₹${CHAI.price} (체력 +${CHAI.heal})`;
   if (nearCow()) return 'E: 소 쓰다듬기';
-  return null;
+  return river.hint();
 }
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyE' || e.repeat || rig.mode !== 'third' || drive.active || pause.open || interactCd > 0) return;
@@ -353,6 +358,7 @@ window.addEventListener('keydown', (e) => {
 function respawn() {
   drive.exit(true);
   police.reset();
+  river.reset();
   rig.player.position.copy(START);
   game.health = 100;
 }
@@ -440,6 +446,7 @@ function frame() {
   const dt = Math.min(timer.getDelta(), 0.1);
   const t = timer.getElapsed();
   drive.update(dt);
+  river.pre();
   rig.update(dt);
   // speed FOV + crash shake (METHODS §24.3): only the chase/follow cameras, whose position is rebuilt each frame
   const fovWant = baseFov + (drive.active ? 10 * Math.min(1, drive.speed / 16) : rig.moveSpeed > 3 ? 3 : 0);
@@ -450,7 +457,8 @@ function frame() {
   }
   if (avatar) {
     if (drive.active) { avatar.play('ride', 0.2); avatar.actions.ride.timeScale = 1; avatar.mixer.update(dt); }
-    else if (rig.player.visible) avatar.update(dt, rig.moveSpeed);
+    else if (river.riding) { avatar.play('sit', 0.3); avatar.actions.sit.timeScale = 1; avatar.mixer.update(dt); }
+    else if (rig.player.visible) avatar.update(dt, rig.moveSpeed, river.swimming);
   }
   else {
     walkPhase += dt * rig.moveSpeed * 3.4;
@@ -464,6 +472,7 @@ function frame() {
   life.update(dt, t, rig.mode === 'third' && !drive.active ? rig.player.position : null, rig.mode === 'third' ? rig.player.position : camera.position);
   police.update(dt);
   cattle.update(dt);
+  river.update(dt, t, camera);
   leafUniforms.uTime.value = t;
   for (const m of [markerA, markerB]) { m.userData.ring.rotation.y = t; m.scale.setScalar(1 + Math.sin(t * 3) * 0.04); }
   csm.lightDirection.copy(sunDir).negate();
@@ -528,4 +537,4 @@ window.addEventListener('resize', () => {
 });
 
 // Debug/automation handle (used for look-dev from the agent's browser session)
-window.app = { avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch };
+window.app = { avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river };

@@ -120,7 +120,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     // walls: the shop fronts / kiosks (x) and the street's ends (z)
     if (v.x < X_MIN) { v.x = X_MIN; resolve(1, 0); }
     if (v.x > X_MAX) { v.x = X_MAX; resolve(-1, 0); }
-    const zLo = layout.zMin - 25, zHi = layout.zMax + 12;
+    const zLo = layout.driveZMin ?? layout.zMin - 25, zHi = layout.zMax + 12;
     if (v.z < zLo) { v.z = zLo; resolve(0, 1); }
     if (v.z > zHi) { v.z = zHi; resolve(0, -1); }
     // other vehicles and cows

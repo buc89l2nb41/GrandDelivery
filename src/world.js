@@ -19,6 +19,33 @@ export const LAYOUT = {
   zMax: 80,
 };
 LAYOUT.railTop = LAYOUT.embankH + 0.32;
+LAYOUT.driveZMin = -167;      // vehicles stop on the ghat plaza, short of the river wall (METHODS §28)
+
+/** The river at the south end of the street (METHODS §28). It runs across the street axis (along x) and
+ *  flows toward +x, under the rail bridge. North bank = the street side; a stepped ghat leads down into the
+ *  water in front of the street, a smaller one climbs out on the far bank. Elsewhere both banks are a
+ *  vertical embankment wall you can fall off but not climb. Heights are street-space y (street = 0). */
+export const RIVER = {
+  north: -172, south: -232,   // bank edges (z)
+  water: -1.3, bed: -3.4,     // surface / riverbed height
+  ghat: [-16, 9.6],           // x range of the street-side steps
+  farGhat: [-12, 6],          // x range of the far-bank steps
+  steps: 9, rise: 0.25, tread: 0.55,
+  xMin: -34, xMax: 9.6,       // swimmable / walkable x range south of the shops (the rail bridge is the east edge)
+  farEnd: -262,               // far-bank plaza depth (z)
+  plaza: -165,                // shops end here; the open ghat plaza starts
+  flow: 0.45,                 // surface current at mid-river, m/s toward +x
+};
+LAYOUT.river = RIVER;
+/** ground height under (x, z): street 0, ghat steps, or the riverbed */
+export function groundAt(x, z) {
+  const Rv = RIVER;
+  if (z >= Rv.north || z <= Rv.south) return 0;
+  const depthN = (Rv.north - z) / Rv.tread, depthS = (z - Rv.south) / Rv.tread;
+  if (x >= Rv.ghat[0] && x <= Rv.ghat[1] && depthN < Rv.steps) return -(Math.floor(depthN) + 1) * Rv.rise;
+  if (x >= Rv.farGhat[0] && x <= Rv.farGhat[1] && depthS < Rv.steps) return -(Math.floor(depthS) + 1) * Rv.rise;
+  return Rv.bed;
+}
 
 // ---------- deterministic RNG ----------
 function mulberry32(a) {
@@ -391,6 +418,56 @@ export function mergeStatic(group) {
 const at = (o, x, y, z) => { o.position.set(x, y, z); return o; };
 
 // ---------- the whole street ----------
+/** Ghats, embankment walls, plaza paving and the far bank (METHODS §28.1). Static, merged with the street. */
+function buildRiverbanks(statics) {
+  const Rv = RIVER;
+  const STONE = pbr('concrete_floor_02', { tile: 1.5, color: '#d9c2a2', bright: 1.15, grime: true });
+  const BRICK = pbr('red_brick_03', { tile: 2.2, color: '#b9a493' });
+  const SCUM = mat('#2b3122', 1);
+  const wallH = -Rv.bed;
+  // vertical bank walls (their river faces are at z = north / south), with a dark scum line at the waterline
+  box(statics, BRICK, 900, wallH, 0.8, 0, Rv.bed / 2, Rv.north + 0.4);
+  box(statics, BRICK, 900, wallH, 0.8, 0, Rv.bed / 2, Rv.south - 0.4);
+  box(statics, SCUM, 900, 0.45, 0.06, 0, Rv.water + 0.12, Rv.north - 0.02);
+  box(statics, SCUM, 900, 0.45, 0.06, 0, Rv.water + 0.12, Rv.south + 0.02);
+  // stepped ghats: step i is a block from the bed up to -(i+1)*rise reaching i+1 treads out from the wall
+  for (const [x0, x1, dir, edge] of [[...Rv.ghat, -1, Rv.north], [...Rv.farGhat, 1, Rv.south]]) {
+    for (let i = 0; i < Rv.steps; i++) {
+      const top = -(i + 1) * Rv.rise, d = (i + 1) * Rv.tread;
+      box(statics, STONE, x1 - x0, top - Rv.bed, d, (x0 + x1) / 2, (top + Rv.bed) / 2, edge + dir * d / 2);
+    }
+    // side walls of the ghat and mooring posts
+    for (const x of [x0 - 0.25, x1 + 0.25]) box(statics, STONE, 0.5, 0.6, Rv.steps * Rv.tread, x, 0.05, edge + dir * Rv.steps * Rv.tread / 2 - dir * 0.0);
+    for (let x = x0 + 2; x < x1 - 1; x += R(3.5, 5.5)) cyl(statics, STONE, 0.14, 0.7, x, 0.35, edge - dir * 0.6);
+  }
+  // plaza paving on the street side, and the far-bank plaza
+  box(statics, STONE, Rv.xMax - Rv.xMin + 4, 0.04, Rv.plaza - Rv.north + 0.2, (Rv.xMin + Rv.xMax) / 2, 0.02, (Rv.plaza + Rv.north) / 2);
+  box(statics, STONE, Rv.xMax - Rv.xMin + 4, 0.04, Rv.south - Rv.farEnd, (Rv.xMin + Rv.xMax) / 2, 0.02, (Rv.south + Rv.farEnd) / 2);
+  // far bank: a row of low buildings facing the river, a dhobi (laundry) yard with lines of drying cloth
+  for (let x = Rv.xMin - 4; x < Rv.xMax;) {
+    const w = R(5, 9);
+    const b = shopBuilding(w, R(7, 10), pick([1, 1, 2, 2, 3]));
+    b.rotation.y = -Math.PI / 2;
+    b.position.set(x + w / 2, 0, Rv.farEnd);
+    statics.add(b);
+    x += w + (chance(0.25) ? R(1, 2.5) : 0.05);
+  }
+  const CLOTH = ['#c2185b', '#f9a825', '#1565c0', '#2e7d32', '#ef6c00', '#6a1b9a', '#eeeeee', '#00838f', '#d84315', '#fdd835'];
+  for (let k = 0; k < 4; k++) {
+    const z = Rv.south - 6 - k * 3.2, xa = -31, xb = -17;
+    for (const x of [xa, xb]) cyl(statics, WOOD, 0.06, 2.4, x, 1.2, z);
+    box(statics, WIRE, xb - xa, 0.015, 0.015, (xa + xb) / 2, 2.25, z);
+    for (let x = xa + 0.6; x < xb - 0.6; x += R(0.9, 1.6)) {
+      const w = R(0.7, 1.4), h = R(0.9, 1.6);
+      box(statics, mat(pick(CLOTH), 0.95), w, h, 0.02, x + w / 2, 2.25 - h / 2, z, 0, 0, R(-0.03, 0.03));
+    }
+  }
+  // flat washing stones at the water's edge of the far ghat, a chai stall on the far plaza
+  for (let i = 0; i < 6; i++) box(statics, STONE, 1.2, 0.3, 0.8, Rv.farGhat[0] + 1 + i * 2.6, -(Rv.steps - 4) * Rv.rise + 0.15, Rv.south + (Rv.steps - 4.5) * Rv.tread, 0.18, R(-0.2, 0.2), 0);
+  { const k = kiosk(3.2); k.rotation.y = -Math.PI / 2; k.position.set(-6, 0, Rv.farEnd + 5); statics.add(k); }
+  for (let i = 0; i < 5; i++) statics.add(at(tree(R(1, 1.4)), R(Rv.xMin, Rv.xMax - 4), 0, R(Rv.farEnd - 16, Rv.farEnd - 8)));
+}
+
 export function buildWorld() {
   rng = mulberry32(1337);
   const world = new THREE.Group();
@@ -400,19 +477,24 @@ export function buildWorld() {
 
   // Ground and road
   const groundMat = pbr('dry_ground_rocks', { tile: 5, color: '#e2d6c6', bright: 1.1 });
-  const groundGeo = new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2);
-  const ground = new THREE.Mesh(applyWorldUV(groundGeo, 5), groundMat);
-  ground.receiveShadow = true;
-  ground.userData.keep = true;
-  world.add(ground);
+  // the ground is cut by the river (METHODS §28.1): a north part, a south part and a riverbed between
+  const Rv = RIVER;
+  for (const [z0, z1, y] of [[Rv.north, 450, 0], [-450, Rv.south, 0], [Rv.south, Rv.north, Rv.bed]]) {
+    const groundGeo = new THREE.PlaneGeometry(900, z1 - z0).rotateX(-Math.PI / 2).translate(0, y, (z0 + z1) / 2);
+    const ground = new THREE.Mesh(applyWorldUV(groundGeo, 5), y ? mat('#3d3a2c', 1) : groundMat);
+    ground.receiveShadow = true;
+    ground.userData.keep = true;
+    world.add(ground);
+  }
 
-  const roadGeo = new THREE.PlaneGeometry(roadHalf * 2, 420, 1, 1).rotateX(-Math.PI / 2).translate(0, 0.015, -60);
+  const roadLen = 150 - Rv.north;
+  const roadGeo = new THREE.PlaneGeometry(roadHalf * 2, roadLen, 1, 1).rotateX(-Math.PI / 2).translate(0, 0.015, 150 - roadLen / 2);
   const road = new THREE.Mesh(applyWorldUV(roadGeo, 3), pbr('dirt', { tile: 3, color: '#f0e2cf', bright: 2.1, normal: 0.45 }));
   road.receiveShadow = true;
   road.userData.keep = true;
   world.add(road);
   // Open drains / kerbs
-  for (const sx of [-1, 1]) box(statics, CONCRETE, 0.45, 0.18, 420, sx * (roadHalf + 0.25), 0.09, -60);
+  for (const sx of [-1, 1]) box(statics, CONCRETE, 0.45, 0.18, 150 - Rv.plaza, sx * (roadHalf + 0.25), 0.09, (150 + Rv.plaza) / 2);
 
   // Left shop row
   for (let z = zMax; z > zMin - 60;) {
@@ -458,8 +540,27 @@ export function buildWorld() {
 
   // Railway embankment, sleepers, rails
   const ballast = pbr('gravel_floor', { tile: 1.6, color: '#d0c8bc' });
-  box(statics, ballast, 5.2, embankH, 700, railX, embankH / 2, -60);
-  for (const sx of [-1, 1]) box(statics, pbr('dry_ground_rocks', { tile: 3 }), 2.4, 0.12, 700, railX + sx * 3.4, embankH * 0.45, -60, 0, 0, sx * -0.42);
+  // the embankment stops at both river banks; a girder bridge carries the track across (METHODS §28.1)
+  for (const [z0, z1] of [[Rv.north, 290], [-410, Rv.south]]) {
+    const L = z1 - z0, zc = (z0 + z1) / 2;
+    box(statics, ballast, 5.2, embankH, L, railX, embankH / 2, zc);
+    for (const sx of [-1, 1]) box(statics, pbr('dry_ground_rocks', { tile: 3 }), 2.4, 0.12, L, railX + sx * 3.4, embankH * 0.45, zc, 0, 0, sx * -0.42);
+  }
+  {
+    const span = Rv.north - Rv.south, zc = (Rv.north + Rv.south) / 2;
+    const steel = mat('#4a4f52', 0.55, 0.6), rust = pbr('rusty_metal_02', { tile: 2, color: '#a89a8c', metalness: 0.5 });
+    box(statics, CONCRETE, 4.6, 0.5, span, railX, embankH - 0.25, zc);                          // deck
+    for (const sx of [-1, 1]) {
+      box(statics, rust, 0.35, 1.1, span, railX + sx * 2.45, embankH - 0.35, zc);               // plate girders
+      box(statics, steel, 0.06, 0.06, span, railX + sx * 2.3, embankH + 1.0, zc);               // hand rail
+      for (let z = Rv.south; z <= Rv.north; z += 2.5) box(statics, steel, 0.05, 1.0, 0.05, railX + sx * 2.3, embankH + 0.5, z);
+    }
+    for (let k = 1; k < 5; k++) {                                                                 // piers
+      const z = Rv.south + (span * k) / 5, h = embankH - 0.5 - Rv.bed;
+      box(statics, CONCRETE, 3.2, h, 1.6, railX, Rv.bed + h / 2, z);
+      box(statics, mat('#2e3326', 1), 3.3, 0.35, 1.7, railX, Rv.water + 0.05, z);                 // scum line
+    }
+  }
   box(statics, mat('#6f6a64', 0.5, 0.9), 0.07, 0.14, 700, railX - 0.76, LAYOUT.railTop - 0.07, -60, 0, 0, 0);
   box(statics, mat('#6f6a64', 0.5, 0.9), 0.07, 0.14, 700, railX + 0.76, LAYOUT.railTop - 0.07, -60, 0, 0, 0);
   {
@@ -492,7 +593,7 @@ export function buildWorld() {
   // Electric poles + sagging wires, both sides
   const wires = [];
   const polesL = [], polesR = [];
-  for (let z = zMax; z > zMin - 70; z -= R(20, 26)) {
+  for (let z = zMax; z > Rv.plaza + 2; z -= R(20, 26)) {
     const pl = pole(chance(0.2));
     pl.position.set(-roadHalf - 0.9, 0, z);
     pl.rotation.y = R(-0.05, 0.05);
@@ -501,6 +602,7 @@ export function buildWorld() {
     pr.position.set(roadHalf + 1.0, 0, z - R(5, 9));
     statics.add(pr); polesR.push(pr.position.clone());
   }
+  for (const arr of [polesL, polesR]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].z < Rv.plaza + 1) arr.splice(i, 1);
   for (const poles of [polesL, polesR]) {
     for (let i = 0; i < poles.length - 1; i++) {
       const a = poles[i], b = poles[i + 1];
@@ -550,6 +652,21 @@ export function buildWorld() {
   park('bike', null, -3.3, -12, 0.1);
   place(handcart(), 3.0, 14, Math.PI * 0.55);
   place(handcart(), -3.2, -46, 0.3);
+
+  // The river band (METHODS §28.1): the street's loops were laid out before the river existed and run on past
+  // it, so everything (shops, houses, tree markers, poles) that reaches into the band between the ghat plaza and
+  // the far bank is dropped here, except the railway (the bridge carries it). Doing it afterwards instead of
+  // shortening each loop keeps the random sequence, i.e. the rest of the street looks exactly as before.
+  {
+    const bb = new THREE.Box3();
+    for (const o of [...statics.children]) {
+      if (Math.abs(o.position.x - railX) < 4.5) continue;
+      bb.setFromObject(o);
+      const z0 = bb.isEmpty() ? o.position.z : bb.min.z, z1 = bb.isEmpty() ? o.position.z : bb.max.z;
+      if (z1 > Rv.south - 1.5 && z0 < Rv.plaza - 0.5) statics.remove(o);
+    }
+  }
+  buildRiverbanks(statics);
 
   // collect tree markers before merging
   const treeSpots = [];

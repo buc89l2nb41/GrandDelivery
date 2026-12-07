@@ -28,7 +28,7 @@ export function loadCharacter(name, setupMaterial) {
 }
 
 // natural ground speed (m/s) of each locomotion clip at timeScale 1 (stride length / cycle time)
-export const CLIP_SPEED = { walk: 1.35, run: 3.6 };
+export const CLIP_SPEED = { walk: 1.35, run: 3.6, swim: 1.1 };
 
 /** an animated instance with idle/walk/run blending driven by ground speed */
 export class Avatar {
@@ -58,9 +58,10 @@ export class Avatar {
     this.state = name;
   }
 
-  /** speed in m/s; picks the clip and matches its playback rate so feet don't slide */
-  update(dt, speed) {
-    const want = speed < 0.1 ? 'idle' : speed < 2.6 ? 'walk' : 'run';
+  /** speed in m/s; picks the clip and matches its playback rate so feet don't slide.
+   *  swim = true in deep water: tread when still, breaststroke when moving (METHODS §28.4) */
+  update(dt, speed, swim = false) {
+    const want = swim && this.actions.swim ? (speed < 0.1 ? 'tread' : 'swim') : speed < 0.1 ? 'idle' : speed < 2.6 ? 'walk' : 'run';
     this.play(want);
     const a = this.actions[this.state];
     if (CLIP_SPEED[want]) a.timeScale = THREE.MathUtils.clamp(speed / CLIP_SPEED[want], 0.6, 1.8);

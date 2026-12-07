@@ -47,6 +47,11 @@ const CSS = `
 #hud .pops { position: absolute; right: 18px; top: 58px; width: 220px; height: 0; }
 #hud .pop { position: absolute; right: 0; font-size: 22px; font-weight: 800; color: #9be37a; text-shadow: 0 2px 6px rgba(0,0,0,.6); animation: pop 1.6s ease-out forwards; }
 #hud .pop.neg { color: #ff7a6b; }
+#hud .tox { width: 220px; height: 8px; border-radius: 5px; background: rgba(0,0,0,.45); overflow: hidden; margin: 6px 0 0 auto; border: 1px solid rgba(255,255,255,.2); display: none; }
+#hud .tox > div { height: 100%; width: 0; background: linear-gradient(90deg, #9ccc65, #827717); transition: width .25s; }
+#hud .toxlabel { font-size: 11px; letter-spacing: .12em; opacity: .8; margin-top: 3px; display: none; color: #c5e1a5; }
+#hud .grime { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(85,105,30,.65) 100%); }
+#hud .under { position: absolute; inset: 0; display: none; background: radial-gradient(ellipse at 50% 30%, rgba(78,92,52,.82), rgba(32,38,20,.96)); }
 @keyframes pop { 0% { transform: translateY(8px); opacity: 0; } 15% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(-34px); opacity: 0; } }
 `;
 
@@ -55,9 +60,9 @@ export function createHUD() {
   const root = document.createElement('div'); root.id = 'hud';
   root.innerHTML = `
     <div class="mission"><div class="tag">DELIVERY · डिलीवरी</div><div class="title"></div><div class="hi"></div><ul></ul><div class="timer"></div></div>
-    <div class="stats"><div class="money"><small>₹</small><span>0</span></div><div class="bar"><div></div></div><div class="barlabel">HEALTH</div><div class="heat"></div></div>
+    <div class="stats"><div class="money"><small>₹</small><span>0</span></div><div class="bar"><div></div></div><div class="barlabel">HEALTH</div><div class="tox"><div></div></div><div class="toxlabel">오염 · CONTAMINATION</div><div class="heat"></div></div>
     <div class="map"><canvas width="380" height="380"></canvas></div>
-    <div class="toast"></div><div class="hint"></div><div class="hit"></div>
+    <div class="under"></div><div class="grime"></div><div class="toast"></div><div class="hint"></div><div class="hit"></div>
     <div class="speedo"><b>0</b><span>KM/H</span></div><div class="nav"><i></i><span></span></div><div class="pops"></div>`;
   document.body.appendChild(root);
   const q = (s) => root.querySelector(s);
@@ -80,6 +85,15 @@ export function createHUD() {
     setTimer(text) { q('.mission .timer').textContent = text; },
     setHealth(h) { q('.bar > div').style.width = `${Math.max(0, h)}%`; },
     setMoney(m) { moneyTarget = m; },
+    /** river contamination 0..100 (METHODS §28.5): a second bar under health + a sickly green vignette */
+    setToxic(v) {
+      const on = v > 0.5;
+      q('.tox').style.display = q('.toxlabel').style.display = on ? 'block' : 'none';
+      if (on) q('.tox > div').style.width = `${Math.min(100, v)}%`;
+      q('.grime').style.opacity = Math.min(1, v / 80).toFixed(2);
+    },
+    /** murky full-screen tint while the camera is below the river surface */
+    setUnderwater(on) { q('.under').style.display = on ? 'block' : 'none'; },
     setHint(t) { q('.hint').textContent = t; q('.hint').style.display = t ? '' : 'none'; },
     hit() { const el = q('.hit'); el.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('on'))); },
     toast(msg, secs = 2.5) { const el = q('.toast'); el.textContent = msg; el.classList.add('show'); toastTimer = secs; },
@@ -133,11 +147,18 @@ export function createHUD() {
       c.rotate(yaw);
       c.scale(S, S);
       c.translate(-player.x, -player.z);
-      const z0 = layout.zMin - 80, z1 = layout.zMax + 80;
+      const z0 = -330, z1 = layout.zMax + 80, rv = layout.river;
+      const zs = rv ? rv.plaza : z0;                                                                   // street ends at the plaza
       c.fillStyle = '#5b5045'; c.fillRect(-200, z0, 400, z1 - z0);
-      c.fillStyle = '#b89f7c'; c.fillRect(-layout.roadHalf, z0, layout.roadHalf * 2, z1 - z0);       // road
-      c.fillStyle = '#8f8678'; c.fillRect(layout.leftFront - 11, z0, 11, z1 - z0);                       // left shops
-      c.fillStyle = '#7d756a'; c.fillRect(layout.rightKioskFront, z0, 3, z1 - z0);                       // kiosks
+      c.fillStyle = '#b89f7c'; c.fillRect(-layout.roadHalf, zs, layout.roadHalf * 2, z1 - zs);       // road
+      c.fillStyle = '#8f8678'; c.fillRect(layout.leftFront - 11, zs, 11, z1 - zs);                       // left shops
+      c.fillStyle = '#7d756a'; c.fillRect(layout.rightKioskFront, zs, 3, z1 - zs);                       // kiosks
+      if (rv) {                                                                                         // river + ghats
+        c.fillStyle = '#c9b597'; c.fillRect(rv.xMin, rv.north, rv.xMax - rv.xMin, zs - rv.north); c.fillRect(rv.xMin, rv.farEnd, rv.xMax - rv.xMin, rv.south - rv.farEnd);
+        c.fillStyle = '#4b5a45'; c.fillRect(-200, rv.south, 400, rv.north - rv.south);
+        c.fillStyle = '#a8957a'; c.fillRect(rv.ghat[0], rv.north - rv.steps * rv.tread, rv.ghat[1] - rv.ghat[0], rv.steps * rv.tread);
+        c.fillRect(rv.farGhat[0], rv.south, rv.farGhat[1] - rv.farGhat[0], rv.steps * rv.tread);
+      }
       c.fillStyle = '#6d6a66'; c.fillRect(layout.railX - 2.6, z0, 5.2, z1 - z0);                         // railway
       c.strokeStyle = '#4a4744'; c.lineWidth = 0.25;
       for (let z = z0; z < z1; z += 1.5) { c.beginPath(); c.moveTo(layout.railX - 1.2, z); c.lineTo(layout.railX + 1.2, z); c.stroke(); }
