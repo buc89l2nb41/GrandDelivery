@@ -56,12 +56,21 @@ const CSS = `
   background: repeating-linear-gradient(100deg, transparent 0 60px, rgba(235,220,140,.10) 70px 95px, transparent 110px 170px);
   -webkit-mask-image: linear-gradient(to bottom, #000, transparent 75%); mask-image: linear-gradient(to bottom, #000, transparent 75%); animation: shafts 7s ease-in-out infinite alternate; }
 @keyframes shafts { from { transform: translateX(-40px) skewX(-4deg); } to { transform: translateX(40px) skewX(4deg); } }
+/* water on the lens after surfacing (METHODS §32): blurred, rim-lit drops that cling, then slide off */
+.lens { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.lens .sheet { position: absolute; inset: -5% 0 0 0; backdrop-filter: blur(5px) brightness(1.05); -webkit-backdrop-filter: blur(5px) brightness(1.05);
+  background: linear-gradient(to bottom, rgba(190,185,140,.10), rgba(110,105,55,.22)); transition: transform .6s cubic-bezier(.55,0,.9,.5), opacity .6s; }
+.lens i { position: absolute; border-radius: 50% 50% 47% 53% / 58% 56% 44% 42%;
+  backdrop-filter: blur(2px) brightness(1.18) contrast(1.08); -webkit-backdrop-filter: blur(2px) brightness(1.18) contrast(1.08);
+  box-shadow: inset 0 -3px 4px rgba(255,252,230,.38), inset 0 3px 5px rgba(20,18,5,.35), 0 1px 3px rgba(0,0,0,.18);
+  background: radial-gradient(circle at 35% 70%, rgba(255,255,240,.22), transparent 45%); }
 @keyframes pop { 0% { transform: translateY(8px); opacity: 0; } 15% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(-34px); opacity: 0; } }
 `;
 
 export function createHUD() {
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
   const root = document.createElement('div'); root.id = 'hud';
+  const lens = document.createElement('div'); lens.className = 'lens'; document.body.appendChild(lens);
   root.innerHTML = `
     <div class="mission"><div class="tag">DELIVERY · डिलीवरी</div><div class="title"></div><div class="hi"></div><ul></ul><div class="timer"></div></div>
     <div class="stats"><div class="money"><small>₹</small><span>0</span></div><div class="bar"><div></div></div><div class="barlabel">HEALTH</div><div class="tox"><div></div></div><div class="toxlabel">오염 · CONTAMINATION</div><div class="heat"></div></div>
@@ -98,6 +107,24 @@ export function createHUD() {
     },
     /** murky full-screen tint while the camera is below the river surface */
     setUnderwater(on) { q('.under').style.display = on ? 'block' : 'none'; },
+    /** camera broke the surface: a blurry sheet of water drains down the screen, then drops of different sizes
+     *  cling to the lens; the big ones run down (fast, accelerating), the small ones just fade (k = 0..1 strength) */
+    lensSplash(k = 1) {
+      lens.innerHTML = '';
+      const W = innerWidth, H = innerHeight;
+      const sheet = document.createElement('div'); sheet.className = 'sheet'; lens.appendChild(sheet);
+      requestAnimationFrame(() => requestAnimationFrame(() => { sheet.style.transform = `translateY(${H * 1.05}px)`; sheet.style.opacity = '0.3'; }));
+      const n = Math.round(14 + 26 * k);
+      for (let i = 0; i < n; i++) {
+        const d = document.createElement('i'), big = Math.random() < 0.3, s = big ? 22 + Math.random() * 34 : 5 + Math.random() * 16;
+        const run = big ? H * (0.25 + Math.random() * 0.6) : Math.random() * 18, delay = 0.25 + Math.random() * 0.9, dur = big ? 0.9 + Math.random() * 1.2 : 1.6 + Math.random();
+        Object.assign(d.style, { left: `${Math.random() * W}px`, top: `${Math.random() * H * 0.9 - s}px`, width: `${s}px`, height: `${s * (big ? 1.15 + Math.random() * 0.3 : 0.9 + Math.random() * 0.2)}px`,
+          transition: `transform ${dur}s cubic-bezier(.6,0,1,.7) ${delay}s, opacity ${dur * 0.6}s ease ${delay + dur * 0.4}s` });
+        lens.appendChild(d);
+        requestAnimationFrame(() => requestAnimationFrame(() => { d.style.transform = `translateY(${run}px) scaleY(${big ? 1.25 : 1})`; d.style.opacity = '0'; }));
+      }
+      clearTimeout(this._lensT); this._lensT = setTimeout(() => { lens.innerHTML = ''; }, 3800);
+    },
     setHint(t) { q('.hint').textContent = t; q('.hint').style.display = t ? '' : 'none'; },
     hit() { const el = q('.hit'); el.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('on'))); },
     toast(msg, secs = 2.5) { const el = q('.toast'); el.textContent = msg; el.classList.add('show'); toastTimer = secs; },

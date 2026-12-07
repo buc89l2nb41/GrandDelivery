@@ -179,7 +179,7 @@ function pump(setupMaterial) {
 }
 
 function createRipples(parent) {
-  const geo = new THREE.RingGeometry(0.9, 1, 32).rotateX(-Math.PI / 2);
+  const geo = new THREE.RingGeometry(0.955, 1, 48).rotateX(-Math.PI / 2);   // thin: thick rings read as painted lines
   const pool = [];
   for (let i = 0; i < 12; i++) {
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#dcd8c4', transparent: true, opacity: 0, depthWrite: false, fog: false }));
@@ -196,8 +196,100 @@ function createRipples(parent) {
         const u = r.age / r.life;
         if (u >= 1) { r.m.visible = false; continue; }
         r.m.scale.setScalar(r.size * (0.3 + u * 1.4));
-        r.m.material.opacity = 0.28 * (1 - u) * Math.min(1, u * 8);
+        r.m.material.opacity = 0.2 * (1 - u) * Math.min(1, u * 8);
       }
+    },
+  };
+}
+
+/** droplet bursts (METHODS §32): one pooled Points system with per-point size and alpha. Drops are thrown up and
+ *  out and fall under gravity; where one lands back on the water it may leave a tiny ring. Mist puffs are big,
+ *  faint, slow points. Drips are single drops falling off a body that has just left the water. */
+function createSplash(parent, ripples) {
+  const N = 900, pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), size = new Float32Array(N), alpha = new Float32Array(N);
+  const age = new Float32Array(N).fill(99), life = new Float32Array(N), kind = new Uint8Array(N), a0 = new Float32Array(N);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+  geo.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uScale: { value: 500 }, uColor: { value: new THREE.Color('#e9e5d2') } },
+    vertexShader: `attribute float aSize; attribute float aAlpha; uniform float uScale; varying float vA;
+      void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = aSize * uScale / max(0.1, -mv.z); gl_Position = projectionMatrix * mv; vA = aAlpha; }`,
+    fragmentShader: `uniform vec3 uColor; varying float vA;
+      void main() { vec2 c = gl_PointCoord - 0.5; float d = length(c); if (d > 0.5 || vA <= 0.0) discard;
+        float hi = smoothstep(0.22, 0.0, length(c - vec2(-0.13, -0.15)));          // sun glint on the drop
+        gl_FragColor = vec4(uColor * (0.8 + 0.6 * hi), smoothstep(0.5, 0.18, d) * vA * (0.5 + 0.5 * hi)); }`,
+    transparent: true, depthWrite: false,
+  });
+  const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3;
+  parent.add(pts);
+  // churned foam where the surface broke: blotchy off-white disks that spread a little and fade (pool of 6)
+  const fc = document.createElement('canvas'); fc.width = fc.height = 128; const fg = fc.getContext('2d');
+  for (let i = 0; i < 70; i++) {
+    const a = Math.random() * 6.2832, r = Math.random() ** 0.7 * 50, x = 64 + Math.cos(a) * r, y = 64 + Math.sin(a) * r, rr = 4 + Math.random() * 12;
+    const gr = fg.createRadialGradient(x, y, 0, x, y, rr); gr.addColorStop(0, `rgba(240,236,220,${0.35 + Math.random() * 0.4})`); gr.addColorStop(1, 'rgba(240,236,220,0)');
+    fg.fillStyle = gr; fg.fillRect(x - rr, y - rr, rr * 2, rr * 2);
+  }
+  const foamTex = new THREE.CanvasTexture(fc);
+  const foam = [];
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+    m.visible = false; m.renderOrder = 2; parent.add(m); foam.push({ m, age: 9, life: 2, size: 1 });
+  }
+  let nextFoam = 0;
+  let next = 0, live = 0, ringBudget = 0;
+  const emit = (k, x, y, z, vx, vy, vz, s, l, a) => {
+    const i = next; next = (next + 1) % N;
+    pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z; vel[i * 3] = vx; vel[i * 3 + 1] = vy; vel[i * 3 + 2] = vz;
+    size[i] = s; age[i] = 0; life[i] = l; kind[i] = k; a0[i] = a; alpha[i] = a; live = N;
+  };
+  const R = Math.random;
+  return {
+    /** k ≈ 0.15 (a stroke) … 1 (surfacing) … 1.5 (a big fall) */
+    burst(x, z, k = 1) {
+      const n = Math.round(40 + 240 * k);
+      for (let i = 0; i < n; i++) {
+        const a = R() * 6.2832, r = (0.25 + R() * 1.3) * Math.sqrt(k), up = (1.2 + R() * 3.4) * Math.sqrt(k), o = 0.12 + R() * 0.25 * k;
+        emit(0, x + Math.cos(a) * o, Rv.water + 0.02, z + Math.sin(a) * o, Math.cos(a) * r, up, Math.sin(a) * r, 0.007 + R() ** 2.5 * 0.03, 3, 0.8);
+      }
+      for (let i = 0; i < 6 + 14 * k; i++) {
+        const a = R() * 6.2832, r = R() * 0.5 * k;
+        emit(1, x + Math.cos(a) * r, Rv.water + 0.15 + R() * 0.4 * k, z + Math.sin(a) * r, Math.cos(a) * 0.3, 0.35 + R() * 0.6, Math.sin(a) * 0.3, 0.45 + R() * 0.6 * k, 0.8 + R() * 0.6, 0.32);
+      }
+      ripples.spawn(x, z, 0.8 + 0.9 * k, 1.6); ripples.spawn(x, z, 0.4 + 0.5 * k, 1.1);
+      if (k >= 0.3) { const f = foam[nextFoam++ % foam.length]; f.age = 0; f.life = 1.6 + k; f.size = 0.9 + 1.1 * k; f.m.rotation.y = R() * 6.28; f.m.position.set(x, Rv.water + 0.02, z); f.m.visible = true; }
+    },
+    /** one drop falling off a wet body at (x, y, z) */
+    drip(x, y, z) { emit(2, x, y, z, (R() - 0.5) * 0.2, -0.2 - R() * 0.4, (R() - 0.5) * 0.2, 0.012 + R() * 0.012, 0.7, 0.8); },
+    update(dt, viewH) {
+      mat.uniforms.uScale.value = viewH * 0.5 * 1.7;
+      for (const f of foam) {
+        if (!f.m.visible) continue;
+        f.age += dt; const u = f.age / f.life;
+        if (u >= 1) { f.m.visible = false; continue; }
+        f.m.scale.setScalar(f.size * (0.6 + 0.6 * Math.sqrt(u))); f.m.material.opacity = 0.85 * Math.min(1, u * 10) * (1 - u) ** 1.5;
+      }
+      if (!live) return;
+      ringBudget = Math.min(3, ringBudget + dt * 8);
+      let any = 0;
+      for (let i = 0; i < N; i++) {
+        if (age[i] >= life[i]) { if (alpha[i]) alpha[i] = 0; continue; }
+        any = 1;
+        age[i] += dt;
+        const o = i * 3, k = kind[i];
+        if (k === 1) { vel[o + 1] -= 0.4 * dt; const dr = Math.exp(-dt * 1.5); vel[o] *= dr; vel[o + 2] *= dr; size[i] += dt * 0.5; }
+        else vel[o + 1] -= 9.8 * dt;
+        pos[o] += vel[o] * dt; pos[o + 1] += vel[o + 1] * dt; pos[o + 2] += vel[o + 2] * dt;
+        const u = age[i] / life[i];
+        alpha[i] = k === 1 ? a0[i] * Math.min(1, u * 6) * (1 - u) : a0[i] * (1 - Math.max(0, u - 0.8) * 5);
+        if (k === 0 && vel[o + 1] < 0 && pos[o + 1] < Rv.water) {          // back into the river
+          age[i] = life[i]; alpha[i] = 0;
+          if (ringBudget >= 1 && size[i] > 0.02 && Math.random() < 0.25) { ringBudget -= 1; ripples.spawn(pos[o], pos[o + 2], 0.12 + size[i] * 3, 0.7); }
+        }
+      }
+      live = any;
+      geo.attributes.position.needsUpdate = true; geo.attributes.aSize.needsUpdate = true; geo.attributes.aAlpha.needsUpdate = true;
     },
   };
 }
@@ -250,6 +342,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   const rubbish = createRubbish(group, setupMaterial);
   const mats = createTrashMats(group, setupMaterial);
   const ripples = createRipples(group);
+  const splash = createSplash(group, ripples);
 
   // hand pumps: one on the ghat plaza, one on the far bank (E: wash the river off)
   const PUMPS = [{ x: -9, z: Rv.north + 3.2 }, { x: -12, z: Rv.south - 9 }];
@@ -280,7 +373,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   const SEAT = new THREE.Vector3(0, 0.0, 0.7);
 
   // swimmer state
-  const st = { under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
+  const st = { surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
   game.toxic = game.toxic || 0;
   rig.bounds = (z) => (z < Rv.plaza - 0.6 ? [Rv.xMin, Rv.xMax] : [-5.5, 10.8]);
   rig.floorAt = (x, z) => groundAt(x, z);
@@ -376,9 +469,16 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   /** Under the surface the shared haze (atmosphere.js) is swapped for a dense, uniform olive-yellow murk:
    *  every patched material then fades out within a few metres, which is what makes the reference's
    *  underwater shots read (silhouettes at 2-4 m, nothing beyond). The HUD adds light shafts on top. */
-  function underwater(on) {
+  function underwater(on, t = 0) {
     if (on === st.under) return;
     st.under = on;
+    // breaking the surface (METHODS §32): a burst where the player is, water running off the lens
+    if (!on && rig.mode === 'third' && st.wet) {
+      const k = t - st.surfacedT < 1.2 ? 0.35 : 1;
+      st.surfacedT = t;
+      const p = P(); splash.burst(p.x, p.z, k); hud.lensSplash(k);
+      audio.sfx(k < 1 ? 'stroke' : 'splash');
+    }
     hud.setUnderwater(on);
     if (!hazeUniforms) return;
     const H = hazeUniforms;
@@ -437,7 +537,8 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     // moored boats bob
     for (const o of group.children) if (o.userData.ph !== undefined) o.position.y = Rv.water - 0.28 + Math.sin(t * 1.2 + o.userData.ph) * 0.025;
     updateFerry(dt, t);
-    underwater(camera.position.y < Rv.water - 0.03 && camera.position.z < Rv.north && camera.position.z > Rv.south);
+    underwater(camera.position.y < Rv.water - 0.03 && camera.position.z < Rv.north && camera.position.z > Rv.south, t);
+    splash.update(dt, innerHeight * Math.min(devicePixelRatio, 1.5));
     motes.update(t, camera.position);
 
     if (!playing || ferry.rider) {
@@ -496,14 +597,24 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     st.swim = deep && p.y < Rv.water - 0.9;
     if (st.wet && !wasWet) {
       ripples.spawn(p.x, p.z, 1.4, 1.8); ripples.spawn(p.x, p.z, 0.7, 1.1);
+      if (st.vy < -2) splash.burst(p.x, p.z, THREE.MathUtils.clamp(-st.vy / 5, 0.5, 1.5));   // jumped / fell in
       if (st.vy < -3 || p.y < Rv.water - 1.0) audio.sfx('splash');
       if (t - st.warned > 40) { st.warned = t; hud.toast('더러운 강물이에요 — 오래 있으면 몸이 아파요', 2.6); }
+    }
+    if (wasWet && !st.wet) st.dripT = 2.2;                       // climbed out: drip for a couple of seconds
+    if (st.dripT > 0) {
+      st.dripT -= dt;
+      const rate = 26 * Math.min(1, st.dripT / 1.2);
+      for (let n = Math.floor(rate * dt + Math.random()); n > 0; n--) {
+        const a = Math.random() * 6.2832, r = 0.12 + Math.random() * 0.14;
+        splash.drip(p.x + Math.cos(a) * r, p.y + 0.15 + Math.random() * 1.0, p.z + Math.sin(a) * r);
+      }
     }
     // 3) water slows you down; the current carries a swimmer downstream
     rig.speeds = st.swim ? [1.1, 1.9] : st.wet ? [0.8, 1.3] : g < -0.01 ? [1.3, 3.2] : null;
     if (st.swim) {
       p.x = THREE.MathUtils.clamp(p.x + flowAt(p.z) * 0.6 * dt, Rv.xMin, Rv.xMax);
-      if (moving && (st.strokeT -= dt * (rig.moveSpeed / 1.1)) <= 0) { st.strokeT = 1.3; audio.sfx('stroke'); ripples.spawn(p.x, p.z, 0.9, 1.4); }
+      if (moving && (st.strokeT -= dt * (rig.moveSpeed / 1.1)) <= 0) { st.strokeT = 1.3; audio.sfx('stroke'); ripples.spawn(p.x, p.z, 0.9, 1.4); splash.burst(p.x, p.z, 0.12); }
       if (!moving && (st.surfaceT -= dt) <= 0) { st.surfaceT = 1.6; ripples.spawn(p.x, p.z, 0.6, 1.6); }
     }
     // 4) tip the avatar forward about its hips for the breaststroke (the clips are authored upright)
@@ -532,7 +643,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   }
 
   return {
-    group, ferry, pre, update, hint, reset, flowAt, rubbish,
+    group, ferry, pre, update, hint, reset, flowAt, rubbish, splash,
     get swimming() { return st.swim; },
     get wet() { return st.wet; },
     get riding() { return ferry.rider; },
