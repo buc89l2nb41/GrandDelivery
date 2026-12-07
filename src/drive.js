@@ -17,7 +17,7 @@ const SPEC = {
   cow: { label: '소', max: 2.6, walk: 1.3, rev: 0.5, turn: 1.5 },
 };
 const X_MIN = -5.2, X_MAX = 5.8;
-const COW_SEAT = -0.39;   // player root below the cow's spine0 bone so the saddle clip's hips sit on its back (§62)
+const COW_SEAT = -0.19;   // player root below the cow's spine0 bone: the saddle clip's hip joints 0.12 m above its back surface (§62, §63)
 const _up = new THREE.Vector3(0, 1, 0), _fw = new THREE.Vector3(0, 0, 1);
 
 export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => {} }) {
