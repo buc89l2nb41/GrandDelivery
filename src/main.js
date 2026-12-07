@@ -30,7 +30,7 @@ import { createGhost } from './ghost.js';
 import { createRiver } from './river.js';
 import { createBlood, VOMIT } from './blood.js';
 import { createWorldMap } from './worldmap.js';
-import { RIVER } from './world.js';
+import { RIVER, groundAt } from './world.js';
 
 // ---------- tunable look (defaults = current best match to the reference mood) ----------
 const params = {
@@ -301,6 +301,10 @@ const drive = createDriving({
     if (type === 'wake') { river.splash.burst(e.x, e.z, 0.15); river.ripples.spawn(e.x, e.z, 0.8, 1.4); }
     if (type === 'bubble') river.splash.bubble(e.x + (Math.random() - 0.5) * 0.8, e.y, e.z + (Math.random() - 0.5) * 0.8);
     if (type === 'land') { audio.sfx('land'); shake = Math.max(shake, Math.min(0.2, e.speed * 0.02)); }
+    // bailing out at speed (§72): thrown off, tumbling (carFall with roll); the bike hits the road and scrapes
+    if (type === 'bail') bailOut(e);
+    if (type === 'bikedown') { audio.sfx('crash'); shake = Math.max(shake, 0.08); }
+    if (type === 'scrape') audio.sfx('scrape');
     if (type === 'drown') { audio.sfx('fail'); river.ripples.spawn(e.vehicle.x, e.vehicle.z, 1.6, 2.4); }
     if (type === 'steal') audio.sfx(e.hadRiders ? 'fail' : 'buy');
     if (type === 'jack') { audio.sfx('punchHeavy'); shake = Math.max(shake, 0.1); }   // the driver yanked out (§60)
@@ -574,8 +578,28 @@ window.addEventListener('keydown', (e) => {
 });
 
 let carFall = null;   // §47
+// jumping off at speed (§72): drive.js leaves the vehicle sliding on and reports the speed and the way you are
+// thrown (ux, uz). You go dist = clamp(0.5·speed, 2, 9) m along it, quick at first and slowing (ease-out over
+// T = max(0.7, 1.8·dist/speed) s), rolling over and over sideways about your long axis (a log roll, F.roll) the
+// whole way, then lie still a second and get up (the usual 'fall' / 'lie' / 'getup', downAnim). Over 6 m/s it
+// hurts: (speed − 6)·3.5 health, a little blood when you land, more over 10 m/s.
+function bailOut(e) {
+  const p = rig.player.position, sp = e.speed;
+  const dist = THREE.MathUtils.clamp(sp * 0.5, 2, 9), T = Math.max(0.7, (1.8 * dist) / sp);
+  const turns = Math.max(1, Math.round(dist / (2 * Math.PI * 0.22)));
+  p.y = e.vehicle.y || 0;
+  carFall = { t: 0, dur: T + 1.0 + 1.1, x0: p.x, z0: p.z, ux: e.ux, uz: e.uz, k: THREE.MathUtils.clamp((sp - 6) * 0.1, 0, 1.1),
+    landed: sp < 10, acc: 0, roll: { dist, T, r: dist / (2 * Math.PI * turns), hop: Math.min(0.55, sp * 0.04) } };
+  if (sp <= 6) carFall.acc = -1e9;                                   // no bleeding from a gentle tumble
+  rig.player.rotation.set(0, Math.atan2(-e.uz, e.ux), 0);             // body across the way you go: local +x = travel
+  rig.locked = true; shake = Math.max(shake, 0.12 + sp * 0.01); hitStop = Math.max(hitStop, 0.05);
+  audio.sfx('punchHeavy');
+  if (sp > 6) { game.health -= Math.round((sp - 6) * 3.5); game.sinceHit = 0; hud.hit(); }
+  hud.toast(sp > 10 ? '달리다 뛰어내렸어요! 데굴데굴…' : '뛰어내렸어요', 1.4);
+}
 function respawn() {
   carFall = null; rig.downTilt = 0; rig.locked = false; rig.downInfo = null;
+  if (avatar) avatar.root.rotation.z = 0;
   drive.exit(true);
   police.reset();
   river.reset();
@@ -617,13 +641,32 @@ function updateGame(dt) {
   // same rig.downTilt the avatar tilt block in river.js reads as the lathi knockdown (§40).
   if (carFall) {
     carFall.t += dt;
-    const F = carFall, u = Math.min(1, F.t / 0.35), push = 1 - (1 - u) ** 2;
-    p.x = F.x0 + F.ux * 1.4 * push; p.z = F.z0 + F.uz * 1.4 * push; rig.pushOut(p);
+    const F = carFall, Rl = F.roll;
+    const u = Math.min(1, F.t / (Rl ? Rl.T : 0.35)), push = 1 - (1 - u) ** 2, d = Rl ? Rl.dist : 1.4;
+    const ox = p.x, oz = p.z;
+    p.x = F.x0 + F.ux * d * push; p.z = F.z0 + F.uz * d * push; rig.pushOut(p);
+    if (Rl && Rl.stopped) { p.x = Rl.sx; p.z = Rl.sz; }
+    else if (Rl && (Math.hypot(p.x - (F.x0 + F.ux * d * push), p.z - (F.z0 + F.uz * d * push)) > 0.05 || groundAt(p.x, p.z) < -0.05)) {
+      // a wall, a parked vehicle or the ghat edge: the tumble stops there
+      if (groundAt(p.x, p.z) < -0.05) { p.x = ox; p.z = oz; }
+      Rl.stopped = true; Rl.sx = p.x; Rl.sz = p.z; Rl.atS = d * push;
+      if (u < 0.8) { shake = Math.max(shake, 0.15); audio.sfx('punch'); }
+    }
     const up = F.t > F.dur - 0.6 ? (F.dur - F.t) / 0.6 : 1;
     rig.downTilt = 1.45 * Math.min(1, (F.t / 0.3) ** 2) * Math.max(0, up);
     rig.downInfo = { t: F.t, left: F.dur - F.t };
+    if (Rl && avatar) {
+      // the log roll: turned about the body's long axis (local z, 0.18 m up) by the distance rolled / r, which
+      // comes out a whole number of turns at the end so you lie face up; a hop off the seat at the start
+      // stopped short against something: it settles over onto its back (the nearest whole turn) instead
+      const h = 0.18, hop = Rl.hop * Math.sin(Math.PI * Math.min(1, F.t / 0.35));
+      if (!Rl.stopped) Rl.th = -(d * push) / Rl.r;
+      else Rl.th += (Math.round(Rl.th / (2 * Math.PI)) * 2 * Math.PI - Rl.th) * Math.min(1, dt * 6);
+      avatar.root.rotation.z = Rl.th;
+      avatar.root.position.set(h * Math.sin(Rl.th), h - h * Math.cos(Rl.th) + hop, 0);
+    }
     playerBleed(F, dt);
-    if (F.t >= F.dur) { carFall = null; rig.downTilt = 0; rig.locked = false; rig.downInfo = null; }
+    if (F.t >= F.dur) { carFall = null; rig.downTilt = 0; rig.locked = false; rig.downInfo = null; if (avatar) avatar.root.rotation.z = 0; }
   }
   // traffic collisions
   game.hitCd -= dt; game.sinceHit += dt;

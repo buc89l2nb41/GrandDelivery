@@ -143,6 +143,7 @@ export function createAudio() {
     buy() { tone('triangle', 740, 740, 0.08, 0.15); tone('triangle', 988, 988, 0.15, 0.15, 0.07); },
     record() { [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.22, 0.2, i * 0.1)); },
     splash() { burst(0.6, 0.55, 1400); burst(0.9, 0.3, 500, 0.08); tone('sine', 180, 60, 0.25, 0.25); },
+    scrape() { burst(0.22, 0.09, 3200 + Math.random() * 1500); },              // metal grinding on the road (§72)
     stroke() { burst(0.32, 0.12, 700 + Math.random() * 300); },
     jump() { burst(0.12, 0.12, 900); },
     punch() { burst(0.7, 0.07, 700); tone('sine', 150, 55, 0.13, 0.55); },     // dull thud (§36)

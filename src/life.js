@@ -547,6 +547,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     // everyone is on: back into traffic
     v.reclaiming = 0; v.reclaimT = null; v.owners = null;
     v.parked = false; v.driven = false;
+    if (v.fallen) { v.fallen = false; v.lean = 0; v.y = 0; }   // they stand their dropped bike up first (§72)
     v.dir = Math.cos(v.yaw) >= 0 ? 1 : -1;
     v.laneX = v.dir < 0 ? -1.8 : 1.8;
     v.speed = v.kind === 'auto' ? R(4.5, 6.5) : R(6, 9); v.cur = 0;
@@ -868,7 +869,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       if (v.h) {
         v.spin = (v.spin + (roll * dt) / fleet.radius(v.kind)) % (Math.PI * 2); // rolling: angle = distance / r
         if (v.driven) fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.lean || 0, v.steerV || 0, v.pitchV || 0);
-        else if (v.drowned) fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.lean || 0, 0, v.pitchV || 0);   // on the riverbed, nose down
+        else if (v.drowned || v.fallen) fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.lean || 0, 0, v.pitchV || 0);   // on the riverbed, nose down; a dropped bike on its side (§72)
         else if (v.parked) fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin);
         else fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.leanV, v.steerV, v.pitchV);
       }

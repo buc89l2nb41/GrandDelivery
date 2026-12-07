@@ -159,6 +159,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
   }
 
   function enter(o, J = null) {
+    if (o.fallen) { o.fallen = false; o.lean = 0; o.y = 0; o.pitchV = 0; hud.toast('오토바이를 일으켜 세웠어요', 1.2); }   // §72
     const moving = J ? J.moving : !o.parked && (o.cur ?? o.speed) > 0.5;
     const hadRiders = J ? J.hadRiders : o.riders.length;
     if (!J) life.steal(o);
@@ -175,7 +176,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
   function exit(force = false) {
     if (!v) return;
     if (v.kind === 'cow') { dismountCow(v); return; }
-    if (!force && Math.abs(v.fwd) > 3) { hud.toast('속도를 줄여야 내릴 수 있어요', 1.4); return; }
+    if (!force && Math.abs(v.fwd) > 3 && !((v.y || 0) < -0.05)) { bail(); return; }   // jumping off at speed (§72); wading: just step off
     const o = v;
     o.driven = false; o.parked = true; o.fwd = 0;
     last = o;
@@ -203,6 +204,78 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     if (sp < minSpeed && !hornOn) return null;
     const sg = v.fwd < 0 ? -1 : 1;
     return { x: v.x, z: v.z, hx: Math.sin(v.yaw) * sg, hz: Math.cos(v.yaw) * sg, speed: sp, half, horn: hornOn };
+  }
+
+  // ---- jumping off at speed (§72). F above 3 m/s used to be refused ("slow down first"). Now you bail out: the
+  // rider is thrown along the way the vehicle was going and tumbles (main.js, 'bail'), and the vehicle carries on
+  // without you. A motorbike goes down on the side it was leaning to (or a random side) over 0.35 s and slides on
+  // its side, scraping (5.5 m/s² once down), spinning a little round itself, along the line it was travelling;
+  // an auto rolls on upright, braking at 3 m/s². Either stops dead against the street's edges, another vehicle or
+  // a cow. While it moves it stays `driven` (unmanned), so walkers in its way are knocked down as by any vehicle;
+  // stopped, it is parked where it lies; a fallen bike is stood up again when you get on it.
+  const wrecks = new Set();
+  function bail() {
+    const o = v, sg = Math.sign(o.fwd) || 1, sp = Math.abs(o.fwd);
+    const side = o.kind === 'bike' ? (Math.abs(lean) > 0.05 ? Math.sign(lean) : (Math.random() < 0.5 ? -1 : 1)) : 0;
+    const hx = Math.sin(o.yaw) * sg, hz = Math.cos(o.yaw) * sg;
+    o.wreck = { t: 0, vx: hx * sp, vz: hz * sp, side, spin: side * 0.9 * Math.min(1, sp / 10), sg, hit: false };
+    o.unmanned = true;
+    wrecks.add(o);
+    last = o;
+    if (horn) { horn = false; onEvent('horn', { on: false }); }
+    life.setThreat(null);
+    v = null; rig.drive = null; lean = 0;
+    rig.player.rotation.z = 0;
+    // thrown off the side away from the way the bike goes down (a bike), a little to the left off an auto
+    const lx = Math.cos(o.yaw), lz = -Math.sin(o.yaw), off = o.kind === 'bike' ? -side * 0.25 : 0.35;
+    let ux = hx + lx * off, uz = hz + lz * off; const n = Math.hypot(ux, uz); ux /= n; uz /= n;
+    onEvent('bail', { vehicle: o, speed: sp, ux, uz });
+  }
+  function wreckStep(dt) {
+    for (const o of wrecks) {
+      const W = o.wreck; W.t += dt;
+      let sp = Math.hypot(W.vx, W.vz);
+      if (o.kind === 'bike') {
+        const down = Math.min(1, W.t / 0.35);
+        o.lean = W.side * 1.45 * down * down;                    // falls over (accelerating, like a topple)
+        o.y = 0.3 * Math.sin(Math.abs(o.lean));                    // its side, not its centre line, on the ground
+        if (down >= 1 && !W.hit) { W.hit = true; onEvent('bikedown', { x: o.x, z: o.z, speed: sp }); }
+        W.spin *= Math.exp(-dt * 1.2);
+        o.yaw += W.spin * dt;
+      }
+      const dec = o.kind === 'bike' ? (W.t < 0.35 ? 2 : 5.5) : 3;
+      const ns = Math.max(0, sp - dec * dt);
+      if (sp > 0) { W.vx *= ns / sp; W.vz *= ns / sp; }
+      sp = ns;
+      o.x += W.vx * dt; o.z += W.vz * dt;
+      if (o.kind === 'bike' && W.hit && sp > 1.5 && Math.random() < dt * 14) onEvent('scrape', { x: o.x, z: o.z });
+      // the wheels turn with the ground speed along the heading; runOver (life.js) reads fwd too
+      o.fwd = (W.vx * Math.sin(o.yaw) + W.vz * Math.cos(o.yaw));
+      // stops dead against the street edges, a vehicle or a cow
+      let stop = false;
+      const zHi = layout.northEnd - 1.2, zLo = RIVER.south + 3;
+      if (o.x < X_MIN || o.x > X_MAX) { o.x = THREE.MathUtils.clamp(o.x, X_MIN, X_MAX); stop = true; }
+      if (o.z > zHi || o.z < zLo) { o.z = THREE.MathUtils.clamp(o.z, zLo, zHi); stop = true; }
+      for (const q of life.vehicles) {
+        if (q === o) continue;
+        const h = capsuleHit(capsule(o.kind, o.x, o.z, o.yaw), capsule(q.kind, q.x, q.z, q.driven || q.parked ? q.yaw : q.g.rotation.y));
+        if (h) { o.x += h.nx * h.depth; o.z += h.nz * h.depth; stop = true; }
+      }
+      if (cattle) for (const c of cattle.cows) {
+        const h = capsuleHit(capsule(o.kind, o.x, o.z, o.yaw), capsule('cow', c.root.position.x, c.root.position.z, c.root.rotation.y));
+        if (h) { o.x += h.nx * h.depth; o.z += h.nz * h.depth; stop = true; }
+      }
+      if (stop && sp > 2) onEvent('crash', { speed: 0 });            // the thud of it, no damage to anyone
+      if (groundAt(o.x, o.z) < -0.05) stop = true;                    // the ghat edge: it stays on the plaza
+      if (stop) { W.vx = W.vz = 0; sp = 0; }
+      if (sp < 0.05 && (o.kind !== 'bike' || W.t > 0.35)) {
+        wrecks.delete(o); o.wreck = null; o.unmanned = false;
+        o.driven = false; o.parked = true; o.fwd = 0;
+        if (o.kind === 'bike' && !o.police) o.fallen = true;          // lies there until you stand it up
+        else { o.lean = 0; o.y = 0; }                                 // the constable's: he rights it himself
+        if (!o.drowned) life.abandon(o);
+      }
+    }
   }
 
   // ---- into the river (§68). Vehicles used to stop dead on the ghat plaza (driveZMin). Now the street runs on
@@ -288,6 +361,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
   }
 
   function update(dt) {
+    if (wrecks.size) wreckStep(dt);
     if (sinking.size) sinkStep(dt);
     if (drowned.length) solidWrecks();
     if (jack) jackStep(dt);
