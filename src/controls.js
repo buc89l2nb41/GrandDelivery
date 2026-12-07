@@ -10,12 +10,10 @@ export const PRESETS = {
   4: { pos: [-55, 48, 80], yaw: -0.75, pitch: -0.5 },      // overview
 };
 
-// character camera views, cycled with V (METHODS §45). dist: boom length on foot, side: over-the-shoulder offset
+// character camera views, toggled with V (METHODS §45; since §47 just third and first person). dist: boom length on foot, side: over-the-shoulder offset
 // to the right, h: pivot height, car: boom scale in a vehicle. The rig eases between them (no jump cut).
 export const VIEWS = [
-  { name: '기본', dist: 4.2, side: 0.6, h: 1.6, car: 1 },
-  { name: '어깨 너머 (근접)', dist: 2.4, side: 0.5, h: 1.78, car: 0.75 },
-  { name: '멀리', dist: 7.2, side: 0, h: 1.9, car: 1.45 },
+  { name: '3인칭', dist: 4.2, side: 0.6, h: 1.6, car: 1 },
   // first person (§46): the eye rides the avatar's head bone (main.js placeEye, after the animation); here only a
   // fallback position, and on foot the body turns to face where you look
   { name: '1인칭', fp: true, dist: 0, side: 0, h: 1.62, car: 1 },

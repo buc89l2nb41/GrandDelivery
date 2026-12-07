@@ -526,13 +526,36 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         roll = v.driven ? v.fwd : 0;
         if (v.ob) { v.ob.x = v.x; v.ob.z = v.z; }
       } else {
-        // obstacle avoidance: shift lane when a cow / parked thing / the player is just ahead; brake if boxed in
-        let target = v.laneX, want = v.speed;
+        // obstacle avoidance (§47): shift lane round a cow / parked or driven vehicle / the player ahead, by the same
+        // clearance the push-out below enforces (both radii + 0.25 m). It used to look only 1.6 m sideways and
+        // shift 1.9 m while the push-out wanted 2.3 m round a parked auto: at that edge the lane target flipped
+        // every frame against the push-out and the vehicle shook on the spot, never getting past. The side to pass
+        // on is chosen once per obstacle (v.avoid) and kept, and flipped only if the street edge leaves no room.
+        const rv = v.kind === 'auto' ? 1.15 : 0.8;
+        let target = v.laneX, want = v.speed, nearest = null;
         for (const o of blockers) {
           if (o === v) continue;
           const ahead = (o.z - v.z) * v.dir;
-          if (ahead > 0 && ahead < 9 && Math.abs(o.x - v.x) < 1.6) target = o.x + (o.x > v.x ? -1.9 : 1.9);
-          if (ahead > 0 && ahead < 3.2 && Math.abs(o.x - v.x) < 1.1) want = 0;
+          if (ahead <= -0.5 || ahead >= 9) continue;
+          const ro = o.kind ? (o.kind === 'auto' ? 1.15 : 0.8) : o.r ?? 0.9, clear = rv + ro + 0.25;
+          if (Math.abs(o.x - v.x) >= clear) continue;
+          // a parked vehicle is listed twice (its obstacle spot and the vehicle): same place, keep the wider one
+          if (!nearest || ahead < nearest.ahead - 0.5 || (Math.abs(ahead - nearest.ahead) <= 0.5 && clear > nearest.clear)) nearest = { o, ahead, clear };
+        }
+        if (nearest) {
+          const { o, clear } = nearest;
+          if (!v.avoid || v.avoid.o !== o) v.avoid = { o, side: v.x >= o.x ? 1 : -1 };
+          let tx = o.x + v.avoid.side * clear;
+          if (Math.abs(tx) > 3.4) { v.avoid.side *= -1; tx = o.x + v.avoid.side * clear; }
+          if (Math.abs(tx) > 3.4) want = 0;                                       // no room either side: wait
+          else target = tx;
+        } else v.avoid = null;
+        // traffic ahead in the same direction: keep a gap instead of driving into it (they used to stack up)
+        for (const o of vehicles) {
+          if (o === v || o.parked || o.driven || o.dir !== v.dir || Math.abs(o.x - v.x) > 1.3) continue;
+          const ahead = (o.z - v.z) * v.dir;
+          if (ahead > 0 && ahead < 2.8) want = 0;
+          else if (ahead > 0 && ahead < 7) want = Math.min(want, o.cur ?? o.speed);
         }
         target = THREE.MathUtils.clamp(target, -3.4, 3.4);
         v.cur = (v.cur ?? v.speed) + (want - (v.cur ?? v.speed)) * Math.min(1, dt * 2.5);
@@ -540,7 +563,6 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         v.z = wrap(v.z + v.dir * v.cur * dt);
         // never drive *through* a cow or a parked/driven vehicle (METHODS §25.6): circles, push out, slow down.
         // The lane-shift above only looks ahead, so a cow stepping in from the side used to end up inside an auto.
-        const rv = v.kind === 'auto' ? 1.15 : 0.8;
         for (const o of obstacles) {
           const dx = v.x - o.x, dz = v.z - o.z, d = Math.hypot(dx, dz), min = rv + 0.9;
           if (d < min && d > 1e-4) { v.x += (dx / d) * (min - d); v.z += (dz / d) * (min - d); v.cur *= 0.5; }

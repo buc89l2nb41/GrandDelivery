@@ -453,7 +453,9 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+let carFall = null;   // §47
 function respawn() {
+  carFall = null; rig.downTilt = 0; rig.locked = false;
   drive.exit(true);
   police.reset();
   river.reset();
@@ -490,14 +492,30 @@ function updateGame(dt) {
       markerA.visible = true; markerB.visible = false; missionUI();
     }
   }
+  // knocked over by a vehicle (§47): thrown 1.4 m along the hit (eased over 0.35 s), falls over backwards (facing
+  // the vehicle, so the fall goes away from it), lies a moment, gets up. Movement is locked meanwhile. Uses the
+  // same rig.downTilt the avatar tilt block in river.js reads as the lathi knockdown (§40).
+  if (carFall) {
+    carFall.t += dt;
+    const F = carFall, u = Math.min(1, F.t / 0.35), push = 1 - (1 - u) ** 2;
+    p.x = F.x0 + F.ux * 1.4 * push; p.z = F.z0 + F.uz * 1.4 * push; rig.pushOut(p);
+    const up = F.t > F.dur - 0.6 ? (F.dur - F.t) / 0.6 : 1;
+    rig.downTilt = 1.45 * Math.min(1, (F.t / 0.3) ** 2) * Math.max(0, up);
+    if (F.t >= F.dur) { carFall = null; rig.downTilt = 0; rig.locked = false; }
+  }
   // traffic collisions
   game.hitCd -= dt; game.sinceHit += dt;
   for (const v of life.vehicles) {
     if (drive.active || v.driven || v.parked) continue;   // in a vehicle: drive.js handles crashes
     const r = v.kind === 'auto' ? 1.35 : 1.0;
-    if (game.hitCd <= 0 && Math.abs(v.x - p.x) < r * 0.8 && Math.abs(v.z - p.z) < r * 1.4) {
+    if (game.hitCd <= 0 && !carFall && Math.abs(v.x - p.x) < r * 0.8 && Math.abs(v.z - p.z) < r * 1.4) {
       game.health -= 22; game.hitCd = 1.2; game.sinceHit = 0;
-      p.x += (p.x > v.x ? 1 : -1) * 1.2;
+      // thrown sideways off the vehicle's path and forward the way it was going
+      const side = p.x > v.x ? 1 : -1, fwdZ = Math.sign(v.dir || 1) * 0.6, n = Math.hypot(1, fwdZ);
+      carFall = { t: 0, dur: 2.0, x0: p.x, z0: p.z, ux: side / n, uz: fwdZ / n };
+      rig.player.rotation.y = Math.atan2(-carFall.ux, -carFall.uz);   // facing the car: the backward fall goes away
+      rig.locked = true; shake = Math.max(shake, 0.18); hitStop = Math.max(hitStop, 0.08);
+      audio.sfx('punchHeavy');
       hud.hit(); hud.toast('조심! 차에 치였습니다', 1.5);
     }
   }
