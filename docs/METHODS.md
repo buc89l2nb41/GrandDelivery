@@ -2017,3 +2017,19 @@ npm run vehicles:compress   # node tools/build_vehicles.mjs assets_src/vehicles 
   - 트라이얼 의뢰인 앞에서 일시정지 중 E는 무시되고, 풀린 뒤 E로 시작했습니다.
   - 화면에서 "!"가 선명하게 보이고 검은 사각형이 사라졌습니다. 콘솔 오류는 없었습니다.
   - 탈것을 탄 채 수락하는 경우(택시·차이)는 같은 `meets` 경로라서 직접 플레이로는 확인하지 않았습니다.
+
+## 67. 크롬에서 마우스 가두기가 다시 안 되던 문제 (사용자 요청 "아까 크롬에서는 가둬졌었는데 너가 뭔가를 바꾼 이후로 오히려 안 가둬져")
+- **원인 (§65의 실수):**
+  - §65는 `document.featurePolicy.allowsFeature('pointer-lock') === false`면 "이 창은 잠금을 막는다"(`lockBlocked`)로 판단했습니다.
+  - 그런데 크롬은 `pointer-lock`을 권한 정책 기능으로 알지 못합니다(`features()` 목록에 없음). 그리고 모르는 이름에는 항상 false를 돌려줍니다. 앱 창에서 `allowsFeature('no-such-feature')`도 false였습니다.
+  - 그래서 일반 크롬도 "막힌 창"으로 잘못 판정됐습니다. 클릭해도 잠금 요청 자체를 하지 않고 hover-look만 켰습니다.
+  - §65의 "호스트 정책이 막는다"는 설명도 틀렸습니다. 앱 창이 실제로 잠금을 거절하는 것은 맞지만(그 전부터 `pointerlockerror`로 확인됨), 그 판정 근거는 아니었습니다.
+- **어떻게 고쳤나 (`controls.js`):**
+  - **막힌 창 판정:** 다음 둘 중 하나일 때만 막힌 창으로 봅니다.
+    1. 정책이 `pointer-lock`을 실제로 목록에 올리고 거부할 때(`features().includes('pointer-lock') && !allowsFeature(...)`).
+    2. Claude 앱 창일 때(UA에 ` Claude/`가 있음).
+  - **그 밖의 브라우저:** §39 그대로입니다. 클릭하면 잠금을 요청하고, 거절되면 `pointerlockerror`로 hover-look으로 넘어갑니다.
+- **함정:** `allowsFeature`의 false는 "금지"가 아니라 "모름"일 수 있습니다. 기능 감지는 `features()` 목록에 있는지부터 확인해야 합니다.
+- **검증:**
+  - 앱 창에서는 `lockBlocked` true입니다(UA). 같은 식에 일반 크롬 UA를 넣으면 false로, 잠금을 요청합니다.
+  - 실제 크롬에서 클릭해 잠기는 것은 이 세션에서 직접 확인하지 못했습니다. §65 이전과 같은 경로로 돌아갔습니다.

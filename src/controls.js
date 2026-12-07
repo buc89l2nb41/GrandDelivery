@@ -69,9 +69,13 @@ export class CameraRig {
     // allow-pointer-lock). After the first refusal, in 'third' mode the plain (button-up) mouse movement turns the
     // view, and while the cursor rests in the outer 9 % at the left/right edge the camera keeps turning.
     this.lockRefused = false;
-    // §65: a host whose permissions policy forbids pointer lock (the Claude app's browser pane reports
-    // allowsFeature('pointer-lock') === false) refuses every request; know it up front instead of after a click
-    this.lockBlocked = !!(document.featurePolicy && document.featurePolicy.allowsFeature && !document.featurePolicy.allowsFeature('pointer-lock'));
+    // §65/§67: know up front when the host refuses every lock request (the Claude app's browser pane), instead of
+    // after a click. NOT allowsFeature('pointer-lock') alone: Chrome does not list pointer-lock as a policy
+    // feature and answers false for any name it doesn't know, so that test called plain Chrome "blocked" and
+    // it never asked for the lock. Blocked = the policy really lists and denies it, or we are in the Claude app.
+    const fp = document.featurePolicy;
+    const policyDenies = !!(fp && fp.features && fp.features().includes('pointer-lock') && !fp.allowsFeature('pointer-lock'));
+    this.lockBlocked = policyDenies || / Claude\//.test(navigator.userAgent);
     if (this.lockBlocked) { this.lockRefused = true; dom.style.cursor = 'crosshair'; }
     this.hover = null;                    // {x, w} cursor x / view width, for edge turning (update)
     document.addEventListener('pointerlockerror', () => {
