@@ -9,7 +9,7 @@
 //   train    low rumble + a three-note horn, both positioned at the nearest carriage (panned)
 //   radio    (§25.1) a chai-stall radio: tanpura-like drone, a plucked melody in an original pentatonic
 //            pattern and a light 8-beat hand-drum loop, scheduled ahead of time, positioned at the stall
-//   sfx      short one-shots: coin, crash, start, fail, ping, pet, buy, record, whistle, splash, stroke, wash, jump, land, punch, punchHeavy, swing, block, baton, retch
+//   sfx      short one-shots: coin, crash, start, fail, ping, pet, buy, record, whistle, splash, stroke, wash, jump, land, punch, punchHeavy, swing, block, baton, retch, moo
 // Positions are in street space (the same space as rig.player / the camera, both children of `world`).
 export function createAudio() {
   let ctx = null, master = null, noise = null;
@@ -151,6 +151,7 @@ export function createAudio() {
     block() { burst(0.35, 0.05, 1800); tone('triangle', 420, 300, 0.06, 0.2); },   // knuckles on forearms
     baton() { burst(0.8, 0.06, 1100); tone('sine', 180, 70, 0.12, 0.6); },         // lathi blow (§40)
     retch() { tone('sawtooth', 150, 85, 0.38, 0.1); tone('square', 98, 66, 0.32, 0.05, 0.03); burst(0.55, 0.22, 850, 0.2); burst(0.4, 0.14, 380, 0.34); },   // a heave, then the splatter (§51)
+    moo() { tone('sawtooth', 150, 118, 0.75, 0.07, 0.05); tone('sine', 76, 60, 0.8, 0.14, 0.05); },   // a startled bellow (§54)
     land() { burst(0.16, 0.3, 500); tone('sine', 120, 60, 0.12, 0.25); },
     wash() { for (let i = 0; i < 4; i++) burst(0.18, 0.18, 2200, i * 0.16); },
     whistle() { for (let i = 0; i < 6; i++) tone('sine', i % 2 ? 2350 : 2700, i % 2 ? 2350 : 2700, 0.07, 0.12, i * 0.07); tone('sine', 2600, 2500, 0.5, 0.1, 0.45); },

@@ -64,8 +64,50 @@ export async function createCattle(world, spots, obstacles, setupMaterial) {
     if (c.ob) { c.ob.x = p.x; c.ob.z = p.z; }
   }
 
+  /**
+   * Hit by a vehicle (METHODS §54): (ux, uz) = the way it is thrown (from the vehicle to the cow), speed in m/s.
+   * The cow slides 0.6–2.2 m that way while toppling onto its side — a roll of 1.45 rad about its own forward axis
+   * (root.rotation.z; Euler order XYZ applies the roll before the heading), towards the side it was struck
+   * from — lies 3–5 s, then rolls back up over 1.1 s and stands a while. Lifted by 0.38·sin(roll) so the barrel
+   * of the body rests on the ground rather than in it. A cow already down is left alone.
+   */
+  function knock(c, ux, uz, speed) {
+    if (c.down) return false;
+    const d = Math.hypot(ux, uz) || 1; ux /= d; uz /= d;
+    const yaw = c.root.rotation.y, lx = ux * Math.cos(yaw) - uz * Math.sin(yaw);   // throw along the cow's own +x (its left)?
+    const p = c.root.position;
+    c.down = { t: 0, x0: p.x, z0: p.z, ux, uz, slide: THREE.MathUtils.clamp(0.4 + speed * 0.18, 0.6, 2.2),
+      side: lx >= 0 ? -1 : 1, lie: 3 + Math.random() * 2 };
+    c.target = null;
+    play(c, 'idle', 0.15);
+    return true;
+  }
+  function downStep(c, dt) {
+    const D = c.down, p = c.root.position, FALL = 0.45, UP = 1.1, ease = (u) => u * u * (3 - 2 * u);
+    D.t += dt;
+    let roll;
+    if (D.t < FALL) {
+      const u = D.t / FALL, s = D.slide * (1 - (1 - u) * (1 - u));
+      p.x = D.x0 + D.ux * s; p.z = D.z0 + D.uz * s;
+      roll = 1.45 * u * u;
+    } else if (D.t < FALL + D.lie) {
+      const k = D.t - FALL;
+      roll = 1.45 + 0.06 * Math.exp(-k * 8) * Math.sin(k * 26);      // a thud and a small rock on landing
+    } else if (D.t < FALL + D.lie + UP) {
+      roll = 1.45 * (1 - ease((D.t - FALL - D.lie) / UP));
+    } else {
+      c.down = null; c.root.rotation.z = 0; p.y = 0; c.timer = 4 + Math.random() * 4;
+      if (c.ob) { c.ob.x = p.x; c.ob.z = p.z; }
+      return;
+    }
+    c.root.rotation.z = D.side * roll;
+    p.y = 0.38 * Math.sin(roll);
+    if (c.ob) { c.ob.x = p.x; c.ob.z = p.z; }
+  }
+
   function update(dt) {
     for (const c of cows) {
+      if (c.down) { downStep(c, dt); c.mixer.update(dt * 0.3); continue; }
       if (c.goal) { steer(c, dt); c.mixer.update(dt); continue; }
       if (c.acts.walk.timeScale !== 1) { c.acts.walk.timeScale = 1; c.target = null; c.timer = 3; play(c, 'idle'); }
       c.timer -= dt;
@@ -104,5 +146,5 @@ export async function createCattle(world, spots, obstacles, setupMaterial) {
     c.root.rotation.y += d * 0.35;   // a partial turn towards the player
     play(c, 'idle', 0.4);
   }
-  return { cows, update, calm };
+  return { cows, update, calm, knock };
 }

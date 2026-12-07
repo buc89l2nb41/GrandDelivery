@@ -326,6 +326,16 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       const sp = v.driven ? v.fwd || 0 : v.parked ? 0 : v.cur ?? 0;
       if (Math.abs(sp) < 1.5) continue;
       const [hx, hz] = HALF[v.kind] || HALF.auto, yaw = v.g.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
+      // traffic hitting a cow that stepped out in front (§54); the vehicle you drive does this in drive.js, with
+      // the closing speed of the actual contact. Cow body ≈ ±0.45 × ±0.9 m around its root.
+      if (!v.driven && Math.abs(sp) > 2.5) for (const cw of cows) {
+        if (cw.down) continue;
+        const dx = cw.root.position.x - v.g.position.x, dz = cw.root.position.z - v.g.position.z;
+        const lx = c * dx - s * dz, lz = s * dx + c * dz;
+        if (Math.abs(lx) > hx + 0.45 || Math.abs(lz) > hz + 0.9) continue;
+        onEvent('cowhit', v, cw, Math.abs(sp));
+        v.cur = 0;                                     // and the vehicle stops dead against it
+      }
       for (const w of walkers) {
         if (w.hidden || w.busy || w.down) continue;
         const dx = w.pos.x - v.g.position.x, dz = w.pos.z - v.g.position.z;

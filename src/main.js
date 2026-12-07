@@ -281,6 +281,12 @@ const drive = createDriving({
     // heat (METHODS §25.7): taking a vehicle from its riders is reported; ramming at speed adds a little
     if (type === 'steal' && e.hadRiders) police.addHeat(1, '차를 빼앗긴 사람이 신고했어요');
     if (type === 'crash' && e.speed > 6) police.addHeat(0.4);
+    // knocked a cow over (§54): a thud and a bellow, people nearby scatter, and it gets reported
+    if (type === 'cowhit') {
+      audio.sfx('punchHeavy'); audio.sfx('moo'); shake = Math.max(shake, 0.15);
+      const p = e.cow.root.position; life.scare(p.x, p.z, 10);
+      police.addHeat(0.5, '소를 차로 쳤다는 신고가 들어왔어요');
+    }
   },
 });
 const missions = createMissions({
@@ -406,6 +412,14 @@ const melee = createMelee({ rig, life, avatar, audio, police, drive, river, canv
 life.onEvent = (type, v, w, speed) => {
   if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2);
   // a pedestrian run over (§48): a thud, a little blood; if you were driving: shake and heat (more when fast)
+  if (type === 'cowhit') {                       // traffic ran into a cow (§54)
+    const yaw = v.g.rotation.y, p = w.root.position, dx = p.x - v.g.position.x, dz = p.z - v.g.position.z;
+    const side = Math.cos(yaw) * dx - Math.sin(yaw) * dz >= 0 ? 1 : -1;     // thrown forward and off to its side
+    if (cattle.knock(w, Math.sin(yaw) + Math.cos(yaw) * side * 0.8, Math.cos(yaw) - Math.sin(yaw) * side * 0.8, speed)) {
+      if (Math.hypot(p.x - rig.player.position.x, p.z - rig.player.position.z) < 30) { audio.sfx('punchHeavy'); audio.sfx('moo'); }
+      life.scare(p.x, p.z, 8);
+    }
+  }
   if (type === 'runover') {
     blood.burst(w.pos.x, 1.0, w.pos.z, Math.sin(v.g.rotation.y), Math.cos(v.g.rotation.y), 0.5);
     if (v === drive.vehicle) {
