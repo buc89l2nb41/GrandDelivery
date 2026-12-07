@@ -377,7 +377,17 @@ const melee = createMelee({ rig, life, avatar, audio, police, drive, river, canv
   const p = rig.player.position, dx = w.pos.x - p.x, dz = w.pos.z - p.z, d = Math.hypot(dx, dz) || 1;
   blood.burst(w.pos.x - (dx / d) * 0.12, (1.35 + Math.random() * 0.2) * (w.scale || 1), w.pos.z - (dz / d) * 0.12, dx, dz, kind === 'heavy' ? 0.7 : 0.4);
 } });
-life.onEvent = (type) => { if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2); };
+life.onEvent = (type, v, w, speed) => {
+  if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2);
+  // a pedestrian run over (§48): a thud, a little blood; if you were driving: shake and heat (more when fast)
+  if (type === 'runover') {
+    blood.burst(w.pos.x, 1.0, w.pos.z, Math.sin(v.g.rotation.y), Math.cos(v.g.rotation.y), 0.5);
+    if (v === drive.vehicle) {
+      audio.sfx('punchHeavy'); shake = Math.max(shake, 0.12);
+      police.addHeat(speed > 6 ? 1 : 0.5, '사람을 차로 쳤다는 신고가 들어왔어요');
+    }
+  }
+};
 const keymap = createKeymap(save.settings, () => persist());
 const touch = createTouch(rig, new URLSearchParams(location.search).has('touch'));
 if (touch) gui.domElement.style.display = 'none';   // the look-tuning panel would cover the touch buttons

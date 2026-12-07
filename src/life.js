@@ -276,14 +276,18 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     if (w.temper) { if (!w.fight) { w.fight = { t: 0, ph: 0 }; if (!w.shouted) { w.shouted = true; hooks.fight(w); } } }
     else if (!w.fight) w.flee = { t: R(6, 9), delay: 0, ax: S.ax, az: S.az };
   }
-  function knock(w, ax, az) {
+  /** floored, falling away from (ax, az). opt.slide: how far the body is thrown (0.7 m for a punch); opt.car: run
+   *  over (§48): no fighting back after it, they get up and run */
+  function knock(w, ax, az, opt = {}) {
     meet(w);
     w.goal = null; w.pause = 0; w.resume = false; w.toX = undefined; w.flee = null; w.fight = null; w.stag = null;
     // a fighter gets up and comes at you again once; floored a second time, they have had enough and run (§40)
     w.downs = (w.downs || 0) + 1;
     w.yaw = Math.atan2(ax - w.pos.x, az - w.pos.z);
     const d = Math.hypot(w.pos.x - ax, w.pos.z - az) || 1;
-    w.down = { t: 0, ax, az, ux: (w.pos.x - ax) / d, uz: (w.pos.z - az) / d, x0: w.pos.x, z0: w.pos.z, lie: R(2.8, 4.2) };
+    const ux = opt.ux ?? (w.pos.x - ax) / d, uz = opt.uz ?? (w.pos.z - az) / d;
+    if (opt.ux !== undefined) w.yaw = Math.atan2(-ux, -uz);          // face back along the throw: the fall goes with it
+    w.down = { t: 0, ax, az, ux, uz, x0: w.pos.x, z0: w.pos.z, lie: opt.car ? R(3.5, 5.5) : R(2.8, 4.2), slide: opt.slide ?? 0.7, fall: opt.car ? 0.38 : 0.5, car: !!opt.car };
   }
   /** everyone within radius (except `skip`) looks at (x, z) for a moment, then runs away from it */
   function scare(x, z, radius = 10, skip = null) {
@@ -293,6 +297,35 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       if (d > radius) continue;
       w.goal = null; w.pause = 0; w.resume = false;
       w.flee = { t: R(4, 7), delay: R(0.1, 0.4) + d * 0.04, ax: x, az: z };
+    }
+  }
+  /**
+   * Vehicles hitting pedestrians (§48). Any vehicle rolling faster than 1.5 m/s — traffic, the constable, the one
+   * you drive — checks the walkers against its footprint box (auto ±0.75 × ±1.45 m, bike ±0.4 × ±1.0, grown by
+   * 0.25 m for the body), in the vehicle's own frame. A hit person is thrown along the vehicle's heading and off
+   * to the side they were on (slide 1–3 m with speed), falls faster than from a punch, lies longer and then runs;
+   * people around scatter. onEvent('runover', v, w, speed) lets main.js add heat when you were driving.
+   */
+  const HALF = { auto: [0.75, 1.45], bike: [0.4, 1.0] };
+  function runOver() {
+    for (const v of vehicles) {
+      const sp = v.driven ? v.fwd || 0 : v.parked ? 0 : v.cur ?? 0;
+      if (Math.abs(sp) < 1.5) continue;
+      const [hx, hz] = HALF[v.kind] || HALF.auto, yaw = v.g.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
+      for (const w of walkers) {
+        if (w.hidden || w.busy || w.down) continue;
+        const dx = w.pos.x - v.g.position.x, dz = w.pos.z - v.g.position.z;
+        const lx = c * dx - s * dz, lz = s * dx + c * dz;              // into the vehicle frame (+z ahead)
+        if (Math.abs(lx) > hx + 0.25 || Math.abs(lz) > hz + 0.25) continue;
+        const fx = Math.sin(yaw) * Math.sign(sp), fz = Math.cos(yaw) * Math.sign(sp);
+        const side = lx >= 0 ? 1 : -1, sx = c * side, sz = -s * side;   // vehicle's local ±x back to street space
+        let ux = fx * 0.75 + sx * 0.65, uz = fz * 0.75 + sz * 0.65;
+        const n = Math.hypot(ux, uz); ux /= n; uz /= n;
+        knock(w, w.pos.x - ux, w.pos.z - uz, { ux, uz, slide: THREE.MathUtils.clamp(Math.abs(sp) * 0.25, 1, 3), car: true });
+        scare(w.pos.x, w.pos.z, 9, w);
+        if (v.driven && !v.police) v.fwd *= 0.85; else v.cur *= 0.6;     // a jolt
+        onEvent('runover', v, w, Math.abs(sp));
+      }
     }
   }
   /** start running away from (ax, az) along the footpath: down the street, away from that point */
@@ -321,12 +354,12 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   function downStep(w, dt) {
     const D = w.down;
     D.t += dt;
-    const FALL = 0.5, UP = 0.8, ease = (u) => u * u * (3 - 2 * u);
+    const FALL = D.fall, UP = 0.8, ease = (u) => u * u * (3 - 2 * u);
     let tilt;
     if (D.t < FALL) {                                   // knocked back: accelerating topple, slide 0.7 m
       const u = D.t / FALL;
       tilt = 1.45 * u * u;
-      const s = 0.7 * (1 - (1 - u) * (1 - u));
+      const s = D.slide * (1 - (1 - u) * (1 - u));
       w.pos.x = D.x0 + D.ux * s; w.pos.z = D.z0 + D.uz * s;
     } else if (D.t < FALL + D.lie) {                    // on the ground, a small bounce at impact
       const k = D.t - FALL;
@@ -335,7 +368,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       tilt = 1.45 * (1 - ease((D.t - FALL - D.lie) / UP));
     } else {
       w.down = null;
-      if (w.temper && w.downs < 2) { w.hp = 3; w.fight = { t: 0, ph: 0 }; if (!w.shouted) { w.shouted = true; hooks.fight(w); } }
+      if (w.temper && w.downs < 2 && !D.car) { w.hp = 3; w.fight = { t: 0, ph: 0 }; if (!w.shouted) { w.shouted = true; hooks.fight(w); } }
       else w.flee = { t: R(6, 9), delay: 0, ax: D.ax, az: D.az };
       w.standing = false;
       return;
@@ -587,6 +620,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         r.V.set(r.idx, tmp, v.g.rotation.y, 1, r.clip || 'ride', r.phase);
       }
     }
+    runOver();
     if (fleet) fleet.flush();
     for (const V of Object.values(crowd)) V.flush();
   }
