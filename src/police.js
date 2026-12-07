@@ -8,6 +8,7 @@
 //           you are taken off the vehicle (its owners come back for it) and heat resets
 // The tone stays light: a whistle, a ticket, a polite line. He never hits anyone and cannot be stolen from.
 import * as THREE from 'three';
+import { capsule, capsuleHit } from './collide.js';
 
 const R_VEH = { auto: 1.15, bike: 0.8 };
 
@@ -57,14 +58,12 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     v.x = THREE.MathUtils.clamp(v.x, -5.2, 5.8);
     v.z = THREE.MathUtils.clamp(v.z, layout.zMin - 25, layout.zMax + 12);
     // push out of other vehicles and cows
-    for (const o of life.vehicles) {
-      if (o === v) continue;
-      const ex = v.x - o.x, ez = v.z - o.z, e = Math.hypot(ex, ez), min = 0.8 + R_VEH[o.kind];
-      if (e < min && e > 1e-4) { v.x += (ex / e) * (min - e); v.z += (ez / e) * (min - e); v.fwd *= 0.6; }
-    }
-    if (cattle) for (const c of cattle.cows) {
-      const p = c.root.position, ex = v.x - p.x, ez = v.z - p.z, e = Math.hypot(ex, ez);
-      if (e < 1.7 && e > 1e-4) { v.x += (ex / e) * (1.7 - e); v.z += (ez / e) * (1.7 - e); v.fwd *= 0.6; }
+    // capsule push-out (collide.js, METHODS §27); he slows a little, never bounces
+    const bodies = life.vehicles.filter((o) => o !== v).map((o) => capsule(o.kind, o.x, o.z, o.driven || o.parked ? o.yaw : o.g.rotation.y))
+      .concat(cattle ? cattle.cows.map((c) => capsule('cow', c.root.position.x, c.root.position.z, c.root.rotation.y)) : []);
+    for (const B of bodies) {
+      const h = capsuleHit(capsule('bike', v.x, v.z, v.yaw), B);
+      if (h) { v.x += h.nx * h.depth; v.z += h.nz * h.depth; v.fwd *= 0.85; }
     }
     return d;
   }

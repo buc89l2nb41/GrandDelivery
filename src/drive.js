@@ -8,10 +8,11 @@
 //          z clamped to the street; vehicles and cows are circles that push back and kill speed.
 // F again (below 3 m/s) parks it where it stands; it stays stealable and keeps blocking traffic.
 import * as THREE from 'three';
+import { capsule, capsuleHit } from './collide.js';
 
 const SPEC = {
-  auto: { label: '오토릭샤', max: 11, rev: 3, accel: 3.4, brake: 8, steer: 0.55, wheelbase: 1.9, radius: 1.15, seat: [0, 0.22, 0.55] },
-  bike: { label: '오토바이', max: 16, rev: 2, accel: 5.0, brake: 10, steer: 0.5, wheelbase: 1.3, radius: 0.8, seat: [0, 0.14, -0.05] },
+  auto: { label: '오토릭샤', max: 11, rev: 3, accel: 3.4, brake: 8, steer: 0.55, wheelbase: 1.9, seat: [0, 0.22, 0.55] },
+  bike: { label: '오토바이', max: 16, rev: 2, accel: 5.0, brake: 10, steer: 0.5, wheelbase: 1.3, seat: [0, 0.14, -0.05] },
 };
 const X_MIN = -5.2, X_MAX = 5.8;
 const _up = new THREE.Vector3(0, 1, 0), _fw = new THREE.Vector3(0, 0, 1);
@@ -103,24 +104,45 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     v.x += Math.sin(v.yaw) * v.fwd * dt;
     v.z += Math.cos(v.yaw) * v.fwd * dt;
     // world bounds: kerb-to-kiosk corridor and the street's ends
+    // Collisions (METHODS §27): capsules along each heading (collide.js), and the impact is only the speed
+    // *towards* the obstacle along the contact normal. Sliding along a wall or brushing past a cow keeps
+    // nearly all the speed; only a real head-on knock bounces you back and counts as a crash.
     bumpCd -= dt;
-    let hit = 0;
-    if (v.x < X_MIN || v.x > X_MAX) { v.x = THREE.MathUtils.clamp(v.x, X_MIN, X_MAX); hit = Math.abs(v.fwd * Math.sin(v.yaw)) + Math.abs(v.fwd) * 0.3; }
+    const hx = Math.sin(v.yaw), hz = Math.cos(v.yaw);
+    let vx = hx * v.fwd, vz = hz * v.fwd, impact = 0;
+    const resolve = (nx, nz, ovx = 0, ovz = 0) => {   // n points from the obstacle to us
+      const closing = -((vx - ovx) * nx + (vz - ovz) * nz);
+      if (closing <= 0) return;
+      const e = closing > 4 ? 0.25 : 0;                // a little bounce only on a hard knock
+      vx += nx * closing * (1 + e); vz += nz * closing * (1 + e);
+      impact = Math.max(impact, closing);
+    };
+    // walls: the shop fronts / kiosks (x) and the street's ends (z)
+    if (v.x < X_MIN) { v.x = X_MIN; resolve(1, 0); }
+    if (v.x > X_MAX) { v.x = X_MAX; resolve(-1, 0); }
     const zLo = layout.zMin - 25, zHi = layout.zMax + 12;
-    if (v.z < zLo || v.z > zHi) { v.z = THREE.MathUtils.clamp(v.z, zLo, zHi); hit = Math.abs(v.fwd); }
-    // other vehicles and cows: circle vs circle, push out along the contact normal
-    const others = life.vehicles.filter((o) => o !== v).map((o) => ({ x: o.x, z: o.z, r: SPEC[o.kind].radius }))
-      .concat(cattle ? cattle.cows.map((c) => ({ x: c.root.position.x, z: c.root.position.z, r: 0.9 })) : []);
-    for (const o of others) {
-      const dx = v.x - o.x, dz = v.z - o.z, d = Math.hypot(dx, dz), min = S.radius + o.r;
-      if (d < min && d > 1e-4) {
-        v.x += (dx / d) * (min - d); v.z += (dz / d) * (min - d);
-        hit = Math.max(hit, Math.abs(v.fwd));
-      }
+    if (v.z < zLo) { v.z = zLo; resolve(0, 1); }
+    if (v.z > zHi) { v.z = zHi; resolve(0, -1); }
+    // other vehicles and cows
+    const me = () => capsule(v.kind, v.x, v.z, v.yaw);
+    for (const o of life.vehicles) {
+      if (o === v) continue;
+      const oy = o.driven || o.parked ? o.yaw : o.g.rotation.y;
+      const h = capsuleHit(me(), capsule(o.kind, o.x, o.z, oy));
+      if (!h) continue;
+      v.x += h.nx * h.depth; v.z += h.nz * h.depth;
+      const os = o.driven ? o.fwd : o.parked ? 0 : (o.cur ?? o.speed) * o.dir;
+      resolve(h.nx, h.nz, o.driven ? Math.sin(oy) * os : 0, o.driven ? Math.cos(oy) * os : o.parked ? 0 : os);
     }
-    if (hit > 0) {
-      v.fwd *= hit > 4 ? -0.25 : 0.5;
-      if (hit > 4 && bumpCd <= 0) { bumpCd = 1; hud.hit(); hud.toast('쿵!', 0.8); onEvent('crash', { speed: hit }); }
+    if (cattle) for (const c of cattle.cows) {
+      const p = c.root.position, h = capsuleHit(me(), capsule('cow', p.x, p.z, c.root.rotation.y));
+      if (!h) continue;
+      v.x += h.nx * h.depth; v.z += h.nz * h.depth;
+      resolve(h.nx, h.nz);
+    }
+    if (impact > 0) {
+      v.fwd = vx * hx + vz * hz;                       // keep the part of the velocity along the heading
+      if (impact > 3 && bumpCd <= 0) { bumpCd = 0.6; hud.hit(); onEvent('crash', { speed: impact }); }
     }
     const reach = horn ? 4 : 2;      // the horn clears a longer stretch ahead
     life.setThreat(Math.abs(v.fwd) > 1 || horn ? { x: v.x + Math.sin(v.yaw) * reach, z: v.z + Math.cos(v.yaw) * reach, r: (horn ? 3.6 : 2.2) + Math.abs(v.fwd) * 0.15 } : null);
