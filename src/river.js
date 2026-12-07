@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { RIVER, groundAt, riverFlowAt } from './world.js';
 import { createRubbish, createTrashMats, createSunken } from './rubbish.js';
 import { applyWetness, updateWetness, soak } from './wetness.js';
+import { createFootprints } from './footprints.js';
 
 const Rv = RIVER;
 const MID = (Rv.north + Rv.south) / 2, HALF = (Rv.north - Rv.south) / 2;
@@ -376,6 +377,8 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   // swimmer state
   const st = { surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
   const wetU = avatar ? applyWetness(avatar.root) : null;   // wet clothes/skin/hair after the river (§33)
+  const prints = createFootprints(world, setupMaterial);    // wet shoe prints on dry ground (§34)
+  st.feetWater = 0; st.strideAcc = 0; st.side = 1;
   game.toxic = game.toxic || 0;
   rig.bounds = (z) => (z < Rv.plaza - 0.6 ? [Rv.xMin, Rv.xMax] : [-5.5, 10.8]);
   rig.floorAt = (x, z) => groundAt(x, z);
@@ -541,6 +544,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     updateFerry(dt, t);
     underwater(camera.position.y < Rv.water - 0.03 && camera.position.z < Rv.north && camera.position.z > Rv.south, t);
     splash.update(dt, innerHeight * Math.min(devicePixelRatio, 1.5));
+    prints.update(dt);
     motes.update(t, camera.position);
 
     if (!playing || ferry.rider) {
@@ -605,6 +609,24 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       if (t - st.warned > 40) { st.warned = t; hud.toast('더러운 강물이에요 — 오래 있으면 몸이 아파요', 2.6); }
     }
     if (wetU) updateWetness(wetU, st, { feetY: p.y, inWater: p.y < Rv.water - 0.03 && p.z < Rv.north && p.z > Rv.south, depth: Rv.water - p.y, swimming: st.swim, dt });
+    // wet footprints (§34): one print per stride while the soles still carry water; each print uses some up
+    {
+      const inW = p.y < Rv.water - 0.03 && p.z < Rv.north && p.z > Rv.south;
+      const dx = p.x - st.prevX, dz = p.z - st.prevZ, d = Math.hypot(dx, dz);
+      if (inW) { st.feetWater = 1; st.strideAcc = 0; }
+      else if (d > 1e-4 && d < 1 && !st.air && wetU) {
+        st.strideAcc += d;
+        if (st.strideAcc >= (rig.moveSpeed > 2.5 ? 0.85 : 0.62)) {
+          st.strideAcc = 0; st.side = -st.side;
+          const k = st.feetWater * Math.min(1, wetU.uWet.value * 1.4);
+          if (k > 0.04 && (st.wetH || 0) > 0.02) {
+            const fx = dx / d, fz = dz / d;
+            prints.step(p.x - fz * 0.1 * st.side, p.y, p.z + fx * 0.1 * st.side, Math.atan2(-fx, -fz), st.side, k);
+            st.feetWater = Math.max(0, st.feetWater - 0.028);           // ~35 strides until the soles are dry
+          }
+        }
+      }
+    }
     if (wasWet && !st.wet) st.dripT = 2.2;                       // climbed out: drip for a couple of seconds
     if (st.dripT > 0) {
       st.dripT -= dt;
@@ -644,11 +666,12 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     if (ferry.rider) { ferry.rider = false; rig.locked = false; }
     st.swim = st.wet = false; st.vy = 0; game.toxic = 0; rig.speeds = null;
     if (wetU) { wetU.uWet.value = 0; st.wetH = 0; }
+    st.feetWater = 0; prints.clear();
     if (avatar) { avatar.root.rotation.x = 0; avatar.root.position.set(0, 0, 0); }
   }
 
   return {
-    group, ferry, pre, update, hint, reset, flowAt, rubbish, splash, wetness: wetU,
+    group, ferry, pre, update, hint, reset, flowAt, rubbish, splash, wetness: wetU, prints,
     get swimming() { return st.swim; },
     get wet() { return st.wet; },
     get riding() { return ferry.rider; },
