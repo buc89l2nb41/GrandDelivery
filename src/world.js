@@ -27,7 +27,8 @@ LAYOUT.driveZMin = -167;      // vehicles stop on the ghat plaza, short of the r
  *  vertical embankment wall you can fall off but not climb. Heights are street-space y (street = 0). */
 export const RIVER = {
   north: -172, south: -232,   // bank edges (z)
-  water: -1.3, bed: -3.4,     // surface / riverbed height
+  water: -1.3, bed: -3.4,     // surface / riverbed (channel) height
+  shelf: 1.0,                  // water depth over the silt shelf at the foot of the walls
   ghat: [-16, 9.6],           // x range of the street-side steps
   farGhat: [-12, 6],          // x range of the far-bank steps
   steps: 9, rise: 0.25, tread: 0.55,
@@ -40,14 +41,21 @@ LAYOUT.river = RIVER;
 /** surface current (m/s, toward +x) at z: fastest mid-river, nearly still along the banks (the water shader
  *  uses the same profile, river.js rvFlow) */
 export const riverFlowAt = (z) => Math.max(0, RIVER.flow * (1 - ((z - (RIVER.north + RIVER.south) / 2) / ((RIVER.north - RIVER.south) / 2)) ** 2)) + 0.04;
+/** riverbed height at z (METHODS §31): silt shelves banked against both walls, about 1 m under the surface at the
+ *  wall, sloping down over ~7 m to the dredged channel at RIVER.bed. The water shader repeats this formula
+ *  (river.js rvBed) so its see-through depth matches the mesh. */
+export function bedAt(z) {
+  const Rv = RIVER, dw = Math.min(Rv.north - z, z - Rv.south), t = Math.min(1, Math.max(0, (dw - 0.4) / 7));
+  return Rv.water - Rv.shelf + (Rv.bed - Rv.water + Rv.shelf) * t * t * (3 - 2 * t);
+}
 /** ground height under (x, z): street 0, ghat steps, or the riverbed */
 export function groundAt(x, z) {
   const Rv = RIVER;
   if (z >= Rv.north || z <= Rv.south) return 0;
-  const depthN = (Rv.north - z) / Rv.tread, depthS = (z - Rv.south) / Rv.tread;
-  if (x >= Rv.ghat[0] && x <= Rv.ghat[1] && depthN < Rv.steps) return -(Math.floor(depthN) + 1) * Rv.rise;
-  if (x >= Rv.farGhat[0] && x <= Rv.farGhat[1] && depthS < Rv.steps) return -(Math.floor(depthS) + 1) * Rv.rise;
-  return Rv.bed;
+  const depthN = (Rv.north - z) / Rv.tread, depthS = (z - Rv.south) / Rv.tread, bed = bedAt(z);
+  if (x >= Rv.ghat[0] && x <= Rv.ghat[1] && depthN < Rv.steps) return Math.max(bed, -(Math.floor(depthN) + 1) * Rv.rise);
+  if (x >= Rv.farGhat[0] && x <= Rv.farGhat[1] && depthS < Rv.steps) return Math.max(bed, -(Math.floor(depthS) + 1) * Rv.rise);
+  return bed;
 }
 
 // ---------- deterministic RNG ----------
@@ -482,12 +490,23 @@ export function buildWorld() {
   const groundMat = pbr('dry_ground_rocks', { tile: 5, color: '#e2d6c6', bright: 1.1 });
   // the ground is cut by the river (METHODS §28.1): a north part, a south part and a riverbed between
   const Rv = RIVER;
-  for (const [z0, z1, y] of [[Rv.north, 450, 0], [-450, Rv.south, 0], [Rv.south, Rv.north, Rv.bed]]) {
+  for (const [z0, z1, y] of [[Rv.north, 450, 0], [-450, Rv.south, 0]]) {
     const groundGeo = new THREE.PlaneGeometry(900, z1 - z0).rotateX(-Math.PI / 2).translate(0, y, (z0 + z1) / 2);
-    const ground = new THREE.Mesh(applyWorldUV(groundGeo, 5), y ? mat('#3d3a2c', 1) : groundMat);
+    const ground = new THREE.Mesh(applyWorldUV(groundGeo, 5), groundMat);
     ground.receiveShadow = true;
     ground.userData.keep = true;
     world.add(ground);
+  }
+  {   // riverbed: silt shelves + channel (bedAt), dark silty dirt; river.js tints it by depth and adds caustics
+    const bedGeo = new THREE.PlaneGeometry(900, Rv.north - Rv.south, 1, 64).rotateX(-Math.PI / 2).translate(0, 0, (Rv.north + Rv.south) / 2);
+    const bp = bedGeo.attributes.position;
+    for (let i = 0; i < bp.count; i++) bp.setY(i, bedAt(bp.getZ(i)));
+    bedGeo.computeVertexNormals();
+    const bedMat = pbr('dirt', { tile: 3, color: '#c4b68c', bright: 1.05 });   // own colour → own cached material (river.js patches it)
+    const bed = new THREE.Mesh(applyWorldUV(bedGeo, 3), bedMat);
+    bed.receiveShadow = true;
+    bed.userData.keep = true; bed.userData.riverBed = true;
+    world.add(bed);
   }
 
   const roadLen = 150 - Rv.north;

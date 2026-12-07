@@ -6,7 +6,7 @@
 //     half sunk in the water (the opaque water hides the submerged part), mostly placed *on* the mat clumps
 //     and drifting at exactly the mat's scroll speed so they stay on them; a sparse scatter rides mid-river.
 import * as THREE from 'three';
-import { RIVER, riverFlowAt as flowAt } from './world.js';
+import { RIVER, riverFlowAt as flowAt, groundAt } from './world.js';
 
 const Rv = RIVER;
 const X0 = -80, X1 = 40;          // 3D pieces wrap in this x window: 120 m = whole repeats of both mats
@@ -244,7 +244,21 @@ export function createTrashMats(parent, setupMaterial) {
     for (const t of [m1, n1]) { t.needsUpdate = true; t.repeat.set(900 / S.rep, 1); }
     const m = new THREE.MeshStandardMaterial({ map: m1, normalMap: n1, normalScale: new THREE.Vector2(1, 1), color: '#f2eee6', roughness: 0.42,
       transparent: true, depthWrite: false, alphaTest: 0.02 });
-    m.userData.patchKey = 'river-mat';
+    m.userData.patchKey = 'river-mat-' + (S.dir < 0 ? 'n' : 's');
+    // the ghats are where people bathe and wash: the carpet thins out there (swept aside), so the submerged
+    // steps and the shelf show through the water (METHODS §31)
+    const zc = S.z0 + S.dir * S.w / 2, [g0, g1] = S.dir < 0 ? Rv.ghat : Rv.farGhat;
+    m.userData.extraPatch = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMP;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvMP = vec2(position.x, position.z + ${zc.toFixed(2)});`);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vMP;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+{
+  float wob = sin(vMP.y * 1.7 + vMP.x * 0.3) * 0.8 + sin(vMP.y * 4.1) * 0.35;
+  float clear = smoothstep(${(g0 - 1).toFixed(1)}, ${(g0 + 3).toFixed(1)}, vMP.x + wob) * (1.0 - smoothstep(${(g1 - 3).toFixed(1)}, ${(g1 + 1).toFixed(1)}, vMP.x - wob));
+  diffuseColor.a *= 1.0 - clear * 0.85;
+}`);
+    };
     setupMaterial(m);
     const geo = new THREE.PlaneGeometry(900, S.w).rotateX(-Math.PI / 2);
     const uv = geo.attributes.uv, pos = geo.attributes.position;
@@ -357,4 +371,38 @@ export function createRubbish(parent, setupMaterial) {
       for (const m of meshes.values()) m.instanceMatrix.needsUpdate = true;
     },
   };
+}
+
+// ------------------------------------------------------------------ sunken debris (METHODS §31)
+/** what you see through the shallows: silted bags, bottles, bricks, a few tyres, clay cup shards and sticks lying
+ *  on the shelves and ghat steps, half buried and tinted toward the silt. Static (one InstancedMesh per kind). */
+const SUNK = [
+  { geo: () => jitterGeo(new THREE.IcosahedronGeometry(0.22, 2), 0.3, 9, 3.1, 0.12), colours: BAG, n: 520, rough: 0.8 },
+  { geo: GEO.bottle, colours: BOTTLE, n: 180, rough: 0.3, lift: 0.025 },
+  { geo: () => jitterGeo(new THREE.BoxGeometry(0.23, 0.075, 0.11, 2, 1, 1), 0.05, 13, 0.6), colours: ['#8a4a32', '#7a4030', '#93583c'], n: 220, rough: 0.95, lift: 0.02 },
+  { geo: () => new THREE.TorusGeometry(0.28, 0.09, 8, 18).rotateX(Math.PI / 2), colours: ['#232220', '#2b2a27'], n: 16, rough: 0.9, lift: 0.05 },
+  { geo: () => jitterGeo(new THREE.CylinderGeometry(0.05, 0.035, 0.08, 9, 1, true, 0, 3.6).rotateX(1.3), 0.1, 17, 1.9), colours: ['#a0583a', '#8e4c30'], n: 200, rough: 0.9, side: THREE.DoubleSide },
+  { geo: GEO.stick, colours: ['#4d4030', '#3f3527'], n: 120, rough: 1, lift: 0.015 },
+];
+export function createSunken(parent, setupMaterial) {
+  const rnd = rng(911), silt = new THREE.Color('#5d5638'), c = new THREE.Color(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const pos = new THREE.Vector3(), sc = new THREE.Vector3();
+  for (const K of SUNK) {
+    const mat = new THREE.MeshStandardMaterial({ roughness: K.rough, side: K.side ?? THREE.FrontSide });
+    setupMaterial(mat);
+    const mesh = new THREE.InstancedMesh(K.geo(), mat, K.n);
+    mesh.receiveShadow = true;
+    for (let i = 0; i < K.n; i++) {
+      // mostly on the shelves within a few metres of either wall (where the water is shallow enough to see them)
+      const north = rnd() < 0.6, dw = 0.3 + rnd() ** 1.8 * 6, z = north ? RIVER.north - dw : RIVER.south + dw;
+      const x = -70 + rnd() * 100, g = groundAt(x, z);
+      if (g > RIVER.water - 0.12) { i--; continue; }   // keep everything under water
+      const s = 0.7 + rnd() * 0.6;
+      pos.set(x, g + (K.lift ?? 0) * s - 0.01, z);
+      q.setFromEuler(e.set((rnd() - 0.5) * 0.3, rnd() * 6.28, (rnd() - 0.5) * 0.3));
+      mesh.setMatrixAt(i, m4.compose(pos, q, sc.set(s, s, s)));
+      mesh.setColorAt(i, c.set(K.colours[Math.floor(rnd() * K.colours.length)]).lerp(silt, 0.15 + rnd() * 0.35));
+    }
+    parent.add(mesh);
+  }
 }

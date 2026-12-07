@@ -5,11 +5,24 @@
 // world.js groundAt(). Everything here is in street space (children of the rotated world group).
 import * as THREE from 'three';
 import { RIVER, groundAt, riverFlowAt } from './world.js';
-import { createRubbish, createTrashMats } from './rubbish.js';
+import { createRubbish, createTrashMats, createSunken } from './rubbish.js';
 
 const Rv = RIVER;
 const MID = (Rv.north + Rv.south) / 2, HALF = (Rv.north - Rv.south) / 2;
 export const flowAt = riverFlowAt;
+const f = (v) => `(${v.toFixed(3)})`;
+/** GLSL twin of world.js groundAt/bedAt (silt shelves + ghat steps), so the water knows how deep it is */
+const GROUND_GLSL = `
+float rvBed(float z) {
+  float dw = min(${f(Rv.north)} - z, z - ${f(Rv.south)}), t = clamp((dw - 0.4) / 7.0, 0.0, 1.0);
+  return ${f(Rv.water - Rv.shelf)} + ${f(Rv.bed - Rv.water + Rv.shelf)} * t * t * (3.0 - 2.0 * t);
+}
+float rvGround(vec2 p) {
+  float g = rvBed(p.y), dN = (${f(Rv.north)} - p.y) / ${f(Rv.tread)}, dS = (p.y - ${f(Rv.south)}) / ${f(Rv.tread)};
+  if (p.x >= ${f(Rv.ghat[0])} && p.x <= ${f(Rv.ghat[1])} && dN < ${f(Rv.steps)}) g = max(g, -(floor(dN) + 1.0) * ${f(Rv.rise)});
+  if (p.x >= ${f(Rv.farGhat[0])} && p.x <= ${f(Rv.farGhat[1])} && dS < ${f(Rv.steps)}) g = max(g, -(floor(dS) + 1.0) * ${f(Rv.rise)});
+  return g;
+}`;
 
 // ------------------------------------------------------------------ water surface
 /** MeshStandardMaterial + a shader patch (via atmosphere.js patchHaze's extraPatch hook, so CSM shadows and the
@@ -17,21 +30,24 @@ export const flowAt = riverFlowAt;
  *  normal (fading with distance so it does not alias), and streaky foam/scum patches, denser along the banks,
  *  are mixed into the murky olive-brown base colour and roughen the surface where they float. */
 function waterMaterial(uTime) {
-  const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.27, metalness: 0, side: THREE.DoubleSide });
+  // transparent (METHODS §31): alpha comes from how much murky water the view ray crosses before the bed
+  const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.27, metalness: 0, side: THREE.DoubleSide, transparent: true });
   m.userData.patchKey = 'river-water';   // patchHaze builds the program cache key from this (else the program is shared)
   m.envMapIntensity = 0.28;
   m.userData.extraPatch = (shader) => {
     shader.uniforms.uTime = uTime;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRP;\nvarying vec3 vTx;\nvarying vec3 vTz;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRP;\nvarying vec3 vTx;\nvarying vec3 vTz;\nvarying vec3 vTy;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vRP = position;
 vTx = normalize(normalMatrix * vec3(1.0, 0.0, 0.0));
-vTz = normalize(normalMatrix * vec3(0.0, 0.0, 1.0));`);
+vTz = normalize(normalMatrix * vec3(0.0, 0.0, 1.0));
+vTy = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform float uTime;
-varying vec3 vRP; varying vec3 vTx; varying vec3 vTz;
+varying vec3 vRP; varying vec3 vTx; varying vec3 vTz; varying vec3 vTy;
+${GROUND_GLSL}
 float rvFoam;
 float rvOil;
 float rvH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -76,6 +92,13 @@ vec3 rvIrid(float t) { return 0.5 + 0.5 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + 
   diffuseColor.rgb = mix(murk, vec3(0.58, 0.56, 0.47), max(rvFoam * 0.8, speck * 0.6));
   diffuseColor.rgb += rvIrid(rvN(p * 1.3 + 3.0) * 1.5 + dot(normalize(vViewPosition), vec3(0.0, 0.0, 1.0))) * oil * 0.07;
   if (!gl_FrontFacing) diffuseColor.rgb = murk * 0.7;   // seen from below
+  // see-through: light goes down to the bed and back up the view ray; murky water (about 1 m visibility) eats it.
+  // Shallow steps and the bank shelves show their bottom, the channel and grazing views stay opaque.
+  float depth = max(0.0, ${f(Rv.water)} - rvGround(p));
+  float cosV = max(abs(dot(normalize(vViewPosition), normalize(vTy))), 0.08);
+  float trans = exp(-depth * (1.0 + 1.0 / cosV) * 0.45);
+  diffuseColor.a = 1.0 - trans * 0.92 * (1.0 - max(rvFoam, speck));
+  if (!gl_FrontFacing) diffuseColor.a = 0.9;
 }`)
       .replace('#include <opaque_fragment>', `outgoingLight = min(outgoingLight, vec3(1.35));   // sun glitter: sparkle, but no blown-out white column under bloom
 #include <opaque_fragment>`)
@@ -164,6 +187,39 @@ export function createRiver({ world, rig, drive, hud, game, audio, setupMaterial
   water.userData.keep = true;
   setupMaterial(water.material);
   group.add(water);
+
+  // riverbed (built in world.js): darker and greener with depth (silt film + absorption) and faint moving caustics
+  world.traverse((o) => {
+    if (!o.userData.riverBed) return;
+    const bm = o.material;
+    bm.userData.patchKey = 'river-bed';
+    bm.userData.extraPatch = (shader) => {
+      shader.uniforms.uTime = uTime;
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRB;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRB = position;');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+uniform float uTime;
+varying vec3 vRB;
+float rbH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(rbH(i), rbH(i + vec2(1.0, 0.0)), f.x), mix(rbH(i + vec2(0.0, 1.0)), rbH(i + vec2(1.0, 1.0)), f.x), f.y); }`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  float d = max(0.0, ${f(Rv.water)} - vRB.y);
+  vec2 q = vRB.xz;
+  float a = rbN(q * 1.4 + vec2(uTime * 0.32, uTime * 0.09)), b = rbN(q * 2.1 - vec2(uTime * 0.21, -uTime * 0.26) + 5.0);
+  float caus = pow(1.0 - abs(a - b), 14.0) * exp(-d * 0.9);
+  // mottling: dark silt patches, paler sand, a green film of algae in the shallows
+  float mot = rbN(q * 0.35) * 0.6 + rbN(q * 1.1 + 9.0) * 0.4;
+  diffuseColor.rgb *= mix(0.62, 1.12, smoothstep(0.25, 0.75, mot));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.34, 0.16), smoothstep(0.55, 0.8, rbN(q * 0.6 + 3.0)) * (1.0 - smoothstep(0.4, 1.4, d)) * 0.5);
+  diffuseColor.rgb *= 1.0 + caus * 0.9;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.19, 0.11), smoothstep(0.3, 2.5, d) * 0.5);
+}`);
+    };
+    bm.needsUpdate = true;
+  });
+  createSunken(group, setupMaterial);
 
   const rubbish = createRubbish(group, setupMaterial);
   const mats = createTrashMats(group, setupMaterial);
