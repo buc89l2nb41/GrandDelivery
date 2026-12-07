@@ -37,6 +37,9 @@ export const RIVER = {
   flow: 0.45,                 // surface current at mid-river, m/s toward +x
 };
 LAYOUT.river = RIVER;
+/** surface current (m/s, toward +x) at z: fastest mid-river, nearly still along the banks (the water shader
+ *  uses the same profile, river.js rvFlow) */
+export const riverFlowAt = (z) => Math.max(0, RIVER.flow * (1 - ((z - (RIVER.north + RIVER.south) / 2) / ((RIVER.north - RIVER.south) / 2)) ** 2)) + 0.04;
 /** ground height under (x, z): street 0, ghat steps, or the riverbed */
 export function groundAt(x, z) {
   const Rv = RIVER;

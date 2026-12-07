@@ -4,12 +4,12 @@
 // The banks, ghats and rail bridge are static geometry built in world.js (buildRiverbanks); heights come from
 // world.js groundAt(). Everything here is in street space (children of the rotated world group).
 import * as THREE from 'three';
-import { RIVER, groundAt } from './world.js';
+import { RIVER, groundAt, riverFlowAt } from './world.js';
+import { createRubbish, createTrashMats } from './rubbish.js';
 
 const Rv = RIVER;
 const MID = (Rv.north + Rv.south) / 2, HALF = (Rv.north - Rv.south) / 2;
-/** surface current (m/s, toward +x) at z: fastest mid-river, nearly still along the banks */
-export const flowAt = (z) => Math.max(0, Rv.flow * (1 - ((z - MID) / HALF) ** 2)) + 0.04;
+export const flowAt = riverFlowAt;
 
 // ------------------------------------------------------------------ water surface
 /** MeshStandardMaterial + a shader patch (via atmosphere.js patchHaze's extraPatch hook, so CSM shadows and the
@@ -66,7 +66,10 @@ vec3 rvIrid(float t) { return 0.5 + 0.5 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + 
   vec3 murk = mix(vec3(0.12, 0.14, 0.08), vec3(0.17, 0.16, 0.095), rvN(p * 0.12));
   murk = mix(murk, vec3(0.21, 0.16, 0.09), max(silt * 0.7, bank * 0.6));
   // scum dots: tiny pale specks riding the current (soap, fat, pollen)
-  float speck = step(0.93, rvH(floor(adv * 6.0))) * smoothstep(0.4, 0.8, blot);
+  // (round, jittered within 20 cm cells: square cells read as a grid of tiles)
+  vec2 sc = floor(adv * 5.0), sf = fract(adv * 5.0) - 0.5 - (vec2(rvH(sc), rvH(sc + 7.0)) - 0.5) * 0.6;
+  float sr = 0.05 + 0.08 * rvH(sc + 3.0);
+  float speck = step(0.78, rvH(sc + 11.0)) * (1.0 - smoothstep(sr * 0.5, sr, length(sf * vec2(1.0, 1.5)))) * smoothstep(0.4, 0.8, blot);
   // oil sheen patches
   float oil = smoothstep(0.72, 0.9, rvN(adv * 0.21 + 11.0)) * (1.0 - rvFoam);
   rvOil = oil;
@@ -88,148 +91,6 @@ roughnessFactor = mix(roughnessFactor, 0.14, rvOil);       // oil film is glassy
 }`);
   };
   return m;
-}
-
-// ------------------------------------------------------------------ rubbish
-/** a crumpled plastic bag: a jittered, flattened icosphere (jitter is a hash of the vertex position so the
- *  faces sharing a corner stay closed) */
-function bagGeometry() {
-  const g = new THREE.IcosahedronGeometry(0.16, 1);
-  const p = g.attributes.position, v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const h = Math.sin(v.x * 91.3 + v.y * 47.7 + v.z * 13.1) * 0.5 + 0.5;
-    v.multiplyScalar(0.7 + h * 0.6);
-    p.setXYZ(i, v.x, v.y * 0.28, v.z);
-  }
-  g.computeVertexNormals();
-  return g;
-}
-const RUBBISH = [
-  // name, geometry, count, colours, roughness, float height
-  ['bottle', new THREE.CylinderGeometry(0.035, 0.035, 0.24, 8).rotateZ(Math.PI / 2), 260, ['#9fb7b9', '#6f9a6a', '#5a3a22', '#c9d6d8', '#3f6fa8'], 0.25, 0.015],
-  ['bag', bagGeometry(), 300, ['#e8e6e0', '#2f5fa0', '#d24a7a', '#222222', '#e0c040', '#7cb342'], 0.6, 0.0],
-  ['foam', new THREE.BoxGeometry(0.36, 0.07, 0.24), 110, ['#efece2', '#e2ddd0'], 0.95, 0.02],
-  ['wrapper', new THREE.PlaneGeometry(0.17, 0.11).rotateX(-Math.PI / 2), 260, ['#ff8f00', '#fdd835', '#c0c0c0', '#d32f2f', '#43a047', '#7e57c2'], 0.35, 0.004],
-  ['cup', new THREE.CylinderGeometry(0.045, 0.034, 0.09, 8).rotateX(Math.PI / 2.4), 90, ['#f4f1ea', '#d9d4c8'], 0.7, 0.02],
-  ['husk', new THREE.SphereGeometry(0.09, 7, 5).scale(1, 0.7, 1.3), 40, ['#6b4f2a', '#8a6a3a'], 0.9, 0.02],
-  ['stick', new THREE.BoxGeometry(0.9, 0.05, 0.07), 30, ['#6b5a44', '#4d4030'], 1, 0.01],
-];
-const X0 = -75, X1 = 40;   // rubbish wraps around in this x window (the visible stretch of river)
-
-function createRubbish(parent, setupMaterial) {
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const items = [], meshes = [];
-  for (const [name, geo, n, colours, rough, lift] of RUBBISH) {
-    const mat = new THREE.MeshStandardMaterial({ roughness: rough, side: name === 'wrapper' ? THREE.DoubleSide : THREE.FrontSide });
-    setupMaterial(mat);
-    const mesh = new THREE.InstancedMesh(geo, mat, n);
-    mesh.name = `rubbish_${name}`;
-    mesh.frustumCulled = false;
-    mesh.receiveShadow = true;
-    const c = new THREE.Color();
-    for (let i = 0; i < n; i++) {
-      // ~55 % gathers in the slack water along the banks (the street-side bank most), the rest anywhere
-      const r = rnd();
-      const z = r < 0.4 ? Rv.north - 0.3 - rnd() ** 2.5 * 8 : r < 0.55 ? Rv.south + 0.3 + rnd() ** 2.5 * 6 : Rv.south + 0.4 + rnd() * (Rv.north - Rv.south - 0.8);
-      items.push({ mesh, i, x: X0 + rnd() * (X1 - X0), z, yaw: rnd() * 6.28, spin: (rnd() - 0.5) * 0.4, ph: rnd() * 6.28, lift, k: 0.75 + rnd() * 0.5, sc: 0.7 + rnd() ** 2 * 1.1 });
-      mesh.setColorAt(i, c.set(colours[Math.floor(rnd() * colours.length)]).multiplyScalar(0.8 + rnd() * 0.3));
-    }
-    parent.add(mesh);
-    meshes.push(mesh);
-  }
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-  return {
-    items,
-    /** drift with the current, bob, and get pushed aside by a swimmer (pusher = player position or null) */
-    update(dt, t, pusher) {
-      for (const it of items) {
-        it.x += flowAt(it.z) * it.k * dt;
-        if (it.x > X1) it.x -= X1 - X0;
-        it.yaw += it.spin * dt;
-        if (pusher) {
-          const dx = it.x - pusher.x, dz = it.z - pusher.z, d2 = dx * dx + dz * dz;
-          if (d2 < 0.55 && d2 > 1e-6) {
-            const d = Math.sqrt(d2), f = (0.75 - d) * 3 * dt;
-            it.x += (dx / d) * f; it.z += (dz / d) * f;
-            it.z = THREE.MathUtils.clamp(it.z, Rv.south + 0.2, Rv.north - 0.2);
-          }
-        }
-        const bob = Math.sin(t * 1.4 + it.ph) * 0.018;
-        pos.set(it.x, Rv.water + it.lift + bob, it.z);
-        q.setFromEuler(e.set(Math.sin(t * 1.1 + it.ph) * 0.12, it.yaw, Math.cos(t * 0.9 + it.ph) * 0.1));
-        it.mesh.setMatrixAt(it.i, m4.compose(pos, q, one.setScalar(it.sc)));
-      }
-      for (const m of meshes) m.instanceMatrix.needsUpdate = true;
-    },
-  };
-}
-
-// ------------------------------------------------------------------ rubbish mats along the banks
-/** The reference shows the slack water along a bank carpeted with thousands of bits of plastic. Thousands of
- *  instances would be too many to animate, so the dense part is a painted decal: a canvas texture of ~7,000
- *  small mostly pale plastic bits and brown scum blotches, densest at the bank edge and thinning out into the
- *  river with a ragged edge, mapped onto a strip just above the water (alpha-tested) and scrolled slowly
- *  with the bank current. The 3D rubbish floats over it, so up close it still has volume. */
-function trashMatTexture() {
-  const W = 2048, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  let seed = 99; const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const COL = ['#ebe8e0', '#e2e4e2', '#d8dde0', '#cfd8dc', '#f0ece4', '#a9c4d8', '#7fa3c4', '#d9a3b4', '#c98a5a', '#d88a3a', '#d8c690', '#a6b48e', '#7a6656', '#3a3836', '#bdb4a8'];
-  // ragged outer edge: the mat reaches out a different distance every few pixels (smooth random walk)
-  const reach = new Float32Array(W);
-  let v = 0.6;
-  for (let x = 0; x < W; x++) { v += (r() - 0.5) * 0.05; v = Math.min(0.95, Math.max(0.25, v * 0.995 + 0.6 * 0.005)); reach[x] = v; }
-  for (let x = 0; x < 64; x++) { const t = x / 64; reach[W - 64 + x] = reach[W - 64 + x] * (1 - t) + reach[x] * t; }   // seamless wrap
-  // scum blotches under the bits
-  for (let i = 0; i < 700; i++) {
-    const x = r() * W, y = r() ** 1.6 * H * reach[Math.floor(x)];
-    g.fillStyle = `rgba(${70 + r() * 40},${58 + r() * 30},${36 + r() * 20},${0.55 + r() * 0.35})`;
-    g.beginPath(); g.ellipse(x, y, 10 + r() * 40, 6 + r() * 18, r() * 3, 0, 7); g.fill();
-  }
-  for (let i = 0; i < 7000; i++) {
-    const x = r() * W, y = r() ** 1.35 * H * reach[Math.floor(x)];
-    const s = 3 + r() ** 2.2 * 15, col = COL[Math.floor(r() * COL.length)];
-    g.save(); g.translate(x, y); g.rotate(r() * 6.28);
-    g.fillStyle = col; g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 1;
-    const kind = r();
-    g.beginPath();
-    if (kind < 0.45) {                       // crumpled bag: jagged polygon
-      const n = 6 + Math.floor(r() * 4);
-      for (let k = 0; k < n; k++) { const a = (k / n) * 6.28, rr = s * (0.55 + r() * 0.5); g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr * 0.75); }
-      g.closePath();
-    } else if (kind < 0.7) g.rect(-s * 0.9, -s * 0.22, s * 1.8, s * 0.44);   // bottle / stick
-    else if (kind < 0.88) g.rect(-s * 0.5, -s * 0.35, s, s * 0.7);          // wrapper / foam
-    else g.ellipse(0, 0, s * 0.5, s * 0.4, 0, 0, 7);                          // cup, husk
-    g.fill(); g.stroke();
-    g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(-s * 0.3, -s * 0.2, s * 0.25, s * 0.12);   // a glint
-    g.restore();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8;
-  t.flipY = false;                         // canvas row 0 (the dense edge) = v 0 = the bank
-  return t;
-}
-function createTrashMats(parent, setupMaterial) {
-  const tex = trashMatTexture();
-  const strips = [];
-  // [bank z, width outward (m), direction into the river, metres per texture repeat]
-  for (const [z0, w, dir, rep] of [[Rv.north, 9, -1, 20], [Rv.south, 6, 1, 20]]) {
-    const t = tex.clone(); t.needsUpdate = true; t.repeat.set(900 / rep, 1);
-    const m = new THREE.MeshStandardMaterial({ map: t, color: '#b3ada2', alphaTest: 0.5, roughness: 0.55, transparent: false, side: THREE.DoubleSide });
-    setupMaterial(m);
-    const geo = new THREE.PlaneGeometry(900, w).rotateX(-Math.PI / 2);
-    // UV v = 0 at the bank edge, 1 at the outer edge
-    const uv = geo.attributes.uv, pos = geo.attributes.position;
-    for (let i = 0; i < uv.count; i++) uv.setY(i, dir < 0 ? (pos.getZ(i) > 0 ? 0 : 1) : (pos.getZ(i) < 0 ? 0 : 1));
-    const mesh = new THREE.Mesh(geo, m);
-    mesh.position.set(0, Rv.water + 0.012, z0 + dir * w / 2);
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-    strips.push({ tex: t, rep, speed: flowAt(z0 + dir * w * 0.4) });
-  }
-  return { update(dt) { for (const s of strips) s.tex.offset.x -= (s.speed * dt) / s.rep; } };
 }
 
 // ------------------------------------------------------------------ boats, pumps, ripples
