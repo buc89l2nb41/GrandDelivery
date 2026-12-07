@@ -593,6 +593,7 @@ function updateGame(dt) {
     const up = F.t > F.dur - 0.6 ? (F.dur - F.t) / 0.6 : 1;
     rig.downTilt = 1.45 * Math.min(1, (F.t / 0.3) ** 2) * Math.max(0, up);
     rig.downInfo = { t: F.t, left: F.dur - F.t };
+    playerBleed(F, dt);
     if (F.t >= F.dur) { carFall = null; rig.downTilt = 0; rig.locked = false; rig.downInfo = null; }
   }
   // traffic collisions
@@ -604,7 +605,9 @@ function updateGame(dt) {
       game.health -= 22; game.hitCd = 1.2; game.sinceHit = 0;
       // thrown sideways off the vehicle's path and forward the way it was going
       const side = p.x > v.x ? 1 : -1, fwdZ = Math.sign(v.dir || 1) * 0.6, n = Math.hypot(1, fwdZ);
-      carFall = { t: 0, dur: 2.8, x0: p.x, z0: p.z, ux: side / n, uz: fwdZ / n };
+      carFall = { t: 0, dur: 2.8, x0: p.x, z0: p.z, ux: side / n, uz: fwdZ / n, k: THREE.MathUtils.clamp(0.35 + Math.abs(v.cur ?? v.speed) * 0.09, 0.6, 1.3), landed: false, acc: 0 };
+      // blood (§59): a spray from the body at hip–chest height, thrown the way you are thrown
+      blood.burst(p.x - carFall.ux * 0.2, 1.05, p.z - carFall.uz * 0.2, carFall.ux, carFall.uz, carFall.k);
       rig.player.rotation.y = Math.atan2(-carFall.ux, -carFall.uz);   // facing the car: the backward fall goes away
       rig.locked = true; shake = Math.max(shake, 0.18); hitStop = Math.max(hitStop, 0.08);
       audio.sfx('punchHeavy');
@@ -660,6 +663,19 @@ function downAnim(dt) {
   avatar.mixer.update(dt);
 }
 const _mh = new THREE.Vector3(), _mp = new THREE.Vector3();
+/** you, hit by a vehicle (§59; the same three stages as a pedestrian, §58): the impact spray is in the hit
+ *  itself; here, as the head lands (0.75 of the 0.55 s 'fall' clip, downAnim) a lower spray from the head bone,
+ *  then while you lie (until 'getup' starts, the last 1.1 s) a pool that grows under the head. Without the
+ *  rigged avatar (no head bone) the pool sits 0.9 m along the throw from where you lie. */
+function playerBleed(F, dt) {
+  if (F.t < 0.55 * 0.75) return;
+  if (headBone) world.worldToLocal(headBone.getWorldPosition(_mh));
+  else { const p = rig.player.position; _mh.set(p.x + F.ux * 0.9, 0.2, p.z + F.uz * 0.9); }
+  if (!F.landed) { F.landed = true; blood.burst(_mh.x, Math.max(0.25, _mh.y), _mh.z, F.ux, F.uz, F.k * 0.6); }
+  if (F.dur - F.t < 1.1) return;
+  F.acc += dt * (2 + 2 * F.k);
+  for (; F.acc >= 1; F.acc -= 1) blood.pool(_mh.x, _mh.z, 0.1 + 0.08 * F.k * Math.min(1, (F.t - 0.55) / 1.5));
+}
 function spew(dt) {
   const ph = river.retchPhase;
   if (!headBone || !pelvisBone || ph < 0.41 || ph > 0.6) return;
