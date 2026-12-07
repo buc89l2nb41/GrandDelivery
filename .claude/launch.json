@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "hero-scene", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--prefix", "D:/Claude/GTAIndia/hero-scene"], "port": 5188 }
+  ]
+}

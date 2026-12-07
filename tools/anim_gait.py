@@ -1,0 +1,250 @@
+"""
+anim_gait.py — procedural keyframe animation for the MPFB "game_engine" rig (UE-mannequin bone names).
+
+Idea (METHODS §18.3): never author bone-local rotations by hand. Every pose is described as
+*armature-space deltas* ("swing this thigh 20° forward", "twist the chest 5° left") and converted to
+pose-bone quaternions with   basis = Rrest⁻¹ · Dparent⁻¹ · Dbone · Rrest
+where Rrest is the bone's rest orientation in armature space and D are the accumulated world deltas.
+So the same code works for any MakeHuman body (any height/weight) and any bone roll.
+
+Clips: idle, walk (1.0 s), run (0.66 s), sit (chair), ride (motorbike), chat (gesturing idle).
+All loops start == end so three.js LoopRepeat is seamless. Root stays static (in-place clips).
+"""
+import bpy, math
+from mathutils import Quaternion, Vector, Matrix
+
+FPS = 30
+I = Quaternion()
+
+
+def bump(p, c, w):
+    """periodic gaussian bump on phase p∈[0,1) centred at c with width w"""
+    d = (p - c + 0.5) % 1.0 - 0.5
+    return math.exp(-(d * d) / (2 * w * w))
+
+
+class Rig:
+    def __init__(self, arm):
+        self.arm = arm
+        b = arm.data.bones
+        self.R = {x.name: x.matrix_local.to_quaternion() for x in b}
+        self.head = {x.name: x.head_local.copy() for x in b}
+        self.tail = {x.name: x.tail_local.copy() for x in b}
+        # which way is the character facing?  toes (ball) are in front of the ankle (foot)
+        fy = (self.head["ball_l"] - self.head["foot_l"]).y
+        self.F = Vector((0, -1 if fy < 0 else 1, 0))
+        self.L = Vector((1 if self.head["upperarm_l"].x > 0 else -1, 0, 0))
+        self.U = Vector((0, 0, 1))
+        self.ax_fwd = Vector((0, 0, -1)).cross(self.F).normalized()   # +angle swings a hanging limb forward
+        self.ax_side = Vector((0, 0, -1)).cross(self.L).normalized()  # +angle swings a hanging LEFT limb outward
+        self.tw_sign = 1 if self.L.cross(self.F).z > 0 else -1       # +twist brings the left side forward
+        self.order = []
+        def walk(bone):
+            self.order.append(bone.name)
+            for c in bone.children:
+                walk(c)
+        for r in [x for x in b if x.parent is None]:
+            walk(r)
+        self.leg = (self.head["thigh_l"] - self.head["calf_l"]).length
+        self.shin = (self.head["calf_l"] - self.head["foot_l"]).length
+        # arms: rotation that brings the rest (A/T-pose) upper arm to hanging along the body
+        self.arm_down = {}
+        for s, sx in (("l", 1), ("r", -1)):
+            # per bone: the MakeHuman rest pose has the forearm pre-bent ~45° forward, so one
+            # shared rotation would throw the hands forward. Each segment gets its own "hang" rotation.
+            tgt = Vector((self.L.x * sx * 0.16, self.F.y * 0.04, -1)).normalized()
+            for b in ("upperarm", "lowerarm", "hand"):
+                n = b + "_" + s
+                d = (self.tail[n] - self.head[n]).normalized()
+                self.arm_down[n] = d.rotation_difference(tgt)
+
+    # --- elementary armature-space rotations
+    def fwd(self, deg):   return Quaternion(self.ax_fwd, math.radians(deg))
+    def lean(self, deg):  return Quaternion(self.ax_fwd, -math.radians(deg))      # upward segments: +deg = lean forward
+    def twist(self, deg): return Quaternion(self.U, self.tw_sign * math.radians(deg))
+    def side(self, deg, s):  # hanging limb outward (abduction) for side s
+        return Quaternion(self.ax_side, math.radians(deg) * (1 if s == "l" else -1))
+    def roll(self, deg):  # tilt torso toward its left side
+        return Quaternion(self.F, math.radians(deg) * (-1 if self.L.cross(self.F).z > 0 else 1))
+
+    def apply(self, D, pelvis_off=Vector()):
+        """D: bone -> armature-space delta (absolute). Unlisted bones inherit their parent's delta."""
+        pose = self.arm.pose.bones
+        eff = {}
+        for n in self.order:
+            pb = pose[n]
+            par = pb.parent.name if pb.parent else None
+            Dp = eff[par] if par else I
+            Db = D.get(n, Dp)
+            eff[n] = Db
+            Rr = self.R[n]
+            pb.rotation_mode = "QUATERNION"
+            pb.rotation_quaternion = Rr.inverted() @ Dp.inverted() @ Db @ Rr
+            if n == "pelvis":
+                pb.location = Rr.inverted() @ pelvis_off
+            else:
+                pb.location = (0, 0, 0)
+
+    def key(self, frame):
+        for n in self.order:
+            pb = self.arm.pose.bones[n]
+            pb.keyframe_insert("rotation_quaternion", frame=frame, group=n)
+            if n == "pelvis":
+                pb.keyframe_insert("location", frame=frame, group=n)
+
+
+# ------------------------------------------------------------------ pose builders
+def upper_body(rig, D, lean=0.0, twist=0.0, roll=0.0, head_twist=0.0, head_nod=0.0,
+               arm=None, breathe=0.0):
+    """spine chain + arms. arm = {'l':(swing, flex, out), 'r':(...)} degrees."""
+    S1 = rig.twist(twist * 0.3) @ rig.lean(lean * 0.5) @ rig.roll(roll * 0.4)
+    S2 = rig.twist(twist * 0.7) @ rig.lean(lean * 0.8 + breathe) @ rig.roll(roll * 0.7)
+    S3 = rig.twist(twist) @ rig.lean(lean + breathe * 1.5) @ rig.roll(roll)
+    D["spine_01"], D["spine_02"], D["spine_03"] = S1, S2, S3
+    D["neck_01"] = rig.twist(twist * 0.4 + head_twist * 0.4) @ rig.lean(lean * 0.3 + head_nod * 0.4)
+    D["head"] = rig.twist(head_twist) @ rig.lean(head_nod - lean * 0.2)
+    arm = arm or {}
+    for s in ("l", "r"):
+        sw, fl, out = arm.get(s, (0.0, 12.0, 0.0))
+        D["clavicle_" + s] = S3
+        D["upperarm_" + s] = S3 @ rig.side(out, s) @ rig.fwd(sw) @ rig.arm_down["upperarm_" + s]
+        D["lowerarm_" + s] = S3 @ rig.side(out, s) @ rig.fwd(sw + fl) @ rig.arm_down["lowerarm_" + s]
+        D["hand_" + s] = S3 @ rig.side(out, s) @ rig.fwd(sw + fl * 1.1) @ rig.arm_down["hand_" + s]
+
+
+def legs(rig, D, s, thigh, knee, foot, out=0.0, P=I):
+    D["thigh_" + s] = rig.side(out, s) @ rig.fwd(thigh)
+    D["calf_" + s] = rig.side(out, s) @ rig.fwd(thigh - knee)
+    D["foot_" + s] = rig.side(out * 0.3, s) @ rig.fwd(foot)
+    D["ball_" + s] = D["foot_" + s]
+
+
+def pose_gait(rig, p, run=False):
+    D = {}
+    A = 1.45 if run else 1.0
+    for s, ph in (("l", p), ("r", (p + 0.5) % 1.0)):
+        c = math.cos(2 * math.pi * ph)
+        if run:
+            thigh = 12 + 34 * c
+            knee = 18 + 30 * bump(ph, 0.12, 0.07) + 95 * bump(ph, 0.68, 0.13)
+            foot = 10 * bump(ph, 0.0, 0.05) - 28 * bump(ph, 0.5, 0.07) + 6 * bump(ph, 0.85, 0.08)
+        else:
+            thigh = 5 + 20 * c
+            knee = 4 + 14 * bump(ph, 0.12, 0.06) + 58 * bump(ph, 0.71, 0.11)
+            foot = 14 * bump(ph, 0.0, 0.05) - 24 * bump(ph, 0.56, 0.06) + 6 * bump(ph, 0.86, 0.07)
+        legs(rig, D, s, thigh, knee, foot)
+    c = math.cos(2 * math.pi * p)
+    sn = math.sin(2 * math.pi * p)
+    if run:
+        off = rig.U * (0.03 * math.cos(4 * math.pi * (p - 0.12))) - rig.U * 0.05 + rig.L * (0.012 * sn)
+    else:
+        off = rig.U * (-0.022 * math.cos(4 * math.pi * p)) + rig.L * (0.018 * sn)
+    D["pelvis"] = rig.twist(5 * A * c) @ rig.roll(-2.5 * sn)
+    arm = {"l": (-(14 if not run else 40) * c + 2, 14 + (8 if not run else 70) + 8 * max(0, c), 4),
+           "r": (((14 if not run else 40)) * c + 2, 14 + (8 if not run else 70) + 8 * max(0, -c), 4)}
+    upper_body(rig, D, lean=(11 if run else 4), twist=-7 * A * c, roll=2 * sn,
+               head_twist=4 * c, head_nod=-2 + 1.5 * math.cos(4 * math.pi * p), arm=arm)
+    return D, off
+
+
+def pose_idle(rig, t, chat=False):
+    D = {}
+    w = math.sin(2 * math.pi * t / 6.0)            # weight shift every 6 s
+    br = math.sin(2 * math.pi * t / 3.75)          # breathing
+    legs(rig, D, "l", 1 + 2 * w, 3 + 3 * max(0, -w), 0, out=3)
+    legs(rig, D, "r", 1 - 2 * w, 3 + 3 * max(0, w), 0, out=3)
+    D["pelvis"] = rig.roll(-1.5 * w)
+    off = rig.L * (0.02 * w) - rig.U * 0.008
+    if chat:
+        g = math.sin(2 * math.pi * t / 2.5)
+        g2 = math.sin(2 * math.pi * t / 1.25 + 0.6)
+        arm = {"r": (25 + 10 * g, 55 + 15 * g2, 10), "l": (6, 30 + 8 * g, 6)}
+        upper_body(rig, D, lean=2, twist=4 * g, roll=1.5 * w, head_twist=10 * math.sin(2 * math.pi * t / 5),
+                   head_nod=4 * max(0, g2), arm=arm, breathe=0.8 * br)
+    else:
+        arm = {"l": (2 + br, 10, 2), "r": (2 + br, 10, 2)}
+        upper_body(rig, D, lean=1, roll=1.2 * w, head_twist=14 * math.sin(2 * math.pi * t / 7.5),
+                   head_nod=2 * math.sin(2 * math.pi * t / 5), arm=arm, breathe=0.8 * br)
+    return D, off
+
+
+def pose_sit(rig, t, ride=False):
+    D = {}
+    br = math.sin(2 * math.pi * t / 3.75)
+    if ride:
+        legs(rig, D, "l", 62, 95, 8, out=14)
+        legs(rig, D, "r", 62, 95, 8, out=14)
+        drop = rig.leg * (1 - math.cos(math.radians(62))) * 0.85
+        arm = {"l": (52, 28, 8), "r": (52, 28, 8)}
+        upper_body(rig, D, lean=14, head_nod=-12, arm=arm, breathe=0.5 * br,
+                   head_twist=6 * math.sin(2 * math.pi * t / 5))
+    else:
+        legs(rig, D, "l", 88, 90, 0, out=6)
+        legs(rig, D, "r", 88, 90, 0, out=6)
+        drop = rig.leg * 0.98
+        arm = {"l": (22, 48, 8), "r": (22, 48, 8)}
+        upper_body(rig, D, lean=6, head_nod=2, arm=arm, breathe=0.8 * br,
+                   head_twist=18 * math.sin(2 * math.pi * t / 8))
+    D["pelvis"] = I
+    return D, -rig.U * drop
+
+
+CLIPS = {
+    # name: (seconds, fn(rig, phase01, t_seconds))
+    "idle": (7.5, lambda r, p, t: pose_idle(r, t)),
+    "walk": (1.0, lambda r, p, t: pose_gait(r, p)),
+    "run":  (0.66, lambda r, p, t: pose_gait(r, p, run=True)),
+    "sit":  (7.5, lambda r, p, t: pose_sit(r, t)),
+    "ride": (5.0, lambda r, p, t: pose_sit(r, t, ride=True)),
+    "chat": (5.0, lambda r, p, t: pose_idle(r, t, chat=True)),
+}
+
+
+def build_all(arm, names):
+    rig = Rig(arm)
+    arm.animation_data_create()
+    for name in names:
+        secs, fn = CLIPS[name]
+        n = max(2, round(secs * FPS))
+        act = bpy.data.actions.new(name)
+        act.use_fake_user = True
+        arm.animation_data.action = act
+        for f in range(n + 1):
+            p = (f % n) / n
+            D, off = fn(rig, p, p * secs)
+            rig.apply(D, off)
+            rig.key(f)
+        print("ACTION", name, n + 1, "frames")
+    arm.animation_data.action = None
+    for pb in arm.pose.bones:
+        pb.rotation_quaternion = (1, 0, 0, 0); pb.location = (0, 0, 0)
+    return rig
+
+
+def render_previews(arm, out_prefix, shots):
+    """workbench renders for eyeballing poses: shots = [[clip, phase, 'side'|'front'], ...]"""
+    import os
+    sc = bpy.context.scene
+    sc.render.engine = "BLENDER_WORKBENCH"
+    sc.display.shading.light = "STUDIO"
+    sc.display.shading.color_type = "TEXTURE"
+    sc.render.resolution_x, sc.render.resolution_y = 360, 560
+    sc.render.film_transparent = False
+    cam_d = bpy.data.cameras.new("pc"); cam_d.type = "ORTHO"; cam_d.ortho_scale = 2.2
+    cam = bpy.data.objects.new("pc", cam_d); sc.collection.objects.link(cam); sc.camera = cam
+    rig = Rig(arm)
+    for clip, phase, view in shots:
+        act = bpy.data.actions[clip]
+        arm.animation_data.action = act
+        n = int(act.frame_range[1])
+        sc.frame_set(int(round(phase * n)))
+        if view == "side":
+            cam.location = rig.L * 6 + Vector((0, 0, 0.9))
+        else:
+            cam.location = rig.F * 6 + Vector((0, 0, 0.9))
+        d = (Vector((0, 0, 0.9)) - cam.location)
+        cam.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+        sc.render.filepath = f"{out_prefix}_{clip}_{int(phase*100):02d}_{view}.png"
+        bpy.ops.render.render(write_still=True)
+    arm.animation_data.action = None
+    bpy.data.objects.remove(cam)

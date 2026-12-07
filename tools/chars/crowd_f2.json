@@ -1,0 +1,74 @@
+{
+ "texsize": 512,
+ "eyes": "low-poly.mhclo",
+ "eye_color": "brown",
+ "anims": [
+  "idle",
+  "walk",
+  "sit",
+  "ride",
+  "chat"
+ ],
+ "atlas": {
+  "desat": {
+   "upper": 0.95,
+   "lower": 0.95
+  }
+ },
+ "name": "crowd_f2",
+ "out": "assets_src/chars/crowd_f2.glb",
+ "phenotype": {
+  "gender": 0,
+  "age": 0.7,
+  "muscle": 0.4,
+  "weight": 0.68,
+  "height": 0.35,
+  "race": {
+   "asian": 0.25,
+   "caucasian": 0.45,
+   "african": 0.3
+  }
+ },
+ "proxy": "female1605.proxy",
+ "clothes": [
+  "female_elegantsuit01.mhclo",
+  "shoes02.mhclo"
+ ],
+ "hair": "ponytail01.mhclo",
+ "skin": {
+  "a": "middleage_asian_female",
+  "b": "middleage_african_female",
+  "mix": 0.5,
+  "mul": [
+   1,
+   0.92,
+   0.85
+  ]
+ },
+ "tints": {
+  "ponytail01": {
+   "rgb": [
+    0.05,
+    0.04,
+    0.035
+   ],
+   "gamma": 1.2
+  }
+ },
+ "preview": [
+  [
+   "walk",
+   0.25,
+   "side"
+  ],
+  [
+   "idle",
+   0.0,
+   "front"
+  ]
+ ],
+ "long_skirt": {
+  "hem": 0.1,
+  "flare": 0.35
+ }
+}

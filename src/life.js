@@ -1,0 +1,442 @@
+// Street life: an instanced crowd with shader-driven walk cycles, and traffic (auto-rickshaws,
+// motorbikes with riders) that keeps to the left, weaves around cattle and loops along the street.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { autoRickshaw, motorbike, mergeStatic } from './world.js';
+import { createFleet, AUTO_LIVERY, BIKE_PAINT } from './vehicles.js';
+
+function mulberry32(a) {
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(99);
+const R = (a, b) => a + (b - a) * rng();
+const pick = (a) => a[Math.floor(rng() * a.length)];
+
+// ---------- human geometry: parts tagged with colour slot + swing pivot ----------
+// aPart: 0 upper garment, 1 lower garment, 2 skin, 3 hair. aSwing: +-1 legs, -+1 arms (0 = rigid). aPivot: hinge height.
+function part(geo, partId, swing, pivot) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const n = g.attributes.position.count;
+  g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Array(n).fill(partId), 1));
+  g.setAttribute('aSwing', new THREE.Float32BufferAttribute(new Array(n).fill(swing), 1));
+  g.setAttribute('aPivot', new THREE.Float32BufferAttribute(new Array(n).fill(pivot), 1));
+  g.deleteAttribute('uv');
+  return g;
+}
+const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+function humanGeometry(long) {
+  const parts = [
+    part(new THREE.CapsuleGeometry(0.17, 0.42, 4, 10).scale(1.05, 1, 0.68).translate(0, 1.22, 0), 0, 0, 0),
+    part(new THREE.SphereGeometry(0.105, 14, 10).scale(1, 1.15, 1.05).translate(0, 1.6, 0.01), 2, 0, 0),
+    part(new THREE.SphereGeometry(0.11, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55).translate(0, 1.625, -0.01), 3, 0, 0),
+    part(new THREE.CylinderGeometry(0.045, 0.05, 0.1, 8).translate(0, 1.49, 0), 2, 0, 0),
+    part(new THREE.CapsuleGeometry(0.045, 0.32, 3, 8).translate(0.215, 1.19, 0), 0, -1, 1.43),
+    part(new THREE.CapsuleGeometry(0.045, 0.32, 3, 8).translate(-0.215, 1.19, 0), 0, 1, 1.43),
+    part(new THREE.SphereGeometry(0.045, 8, 6).translate(0.215, 0.95, 0.01), 2, -1, 1.43),
+    part(new THREE.SphereGeometry(0.045, 8, 6).translate(-0.215, 0.95, 0.01), 2, 1, 1.43),
+  ];
+  if (long) {
+    // sari / long kurta: a flared skirt to the ankles, legs hidden inside
+    parts.push(part(new THREE.CylinderGeometry(0.17, 0.27, 0.86, 14, 1, true).translate(0, 0.52, 0), 1, 0, 0));
+    parts.push(part(box(0.09, 0.1, 0.2, 0.08, 0.05, 0.04), 2, 1, 0.9), part(box(0.09, 0.1, 0.2, -0.08, 0.05, 0.04), 2, -1, 0.9));
+  } else {
+    parts.push(part(new THREE.CapsuleGeometry(0.065, 0.74, 3, 8).translate(0.09, 0.47, 0), 1, 1, 0.92));
+    parts.push(part(new THREE.CapsuleGeometry(0.065, 0.74, 3, 8).translate(-0.09, 0.47, 0), 1, -1, 0.92));
+    parts.push(part(box(0.1, 0.07, 0.22, 0.09, 0.035, 0.04), 3, 1, 0.92), part(box(0.1, 0.07, 0.22, -0.09, 0.035, 0.04), 3, -1, 0.92));
+  }
+  return mergeGeometries(parts, false);
+}
+
+const SKIN = ['#8d5a3b', '#a8704a', '#6e4630', '#b98261', '#7c4f35', '#9a6444'];
+const UPPER = ['#f1ece2', '#d9cfc0', '#3d5a80', '#7a2e2e', '#c97b2a', '#2f6b5a', '#e2b33a', '#8e6aa8', '#b8524a', '#ffffff', '#5b6b7a', '#d65a7a', '#3c3c3c'];
+const LOWER = ['#2b2b30', '#4a4038', '#e8e2d4', '#3b4a63', '#5e5245', '#d8cfbf'];
+const SARI = ['#c2185b', '#e65100', '#2e7d32', '#6a1b9a', '#f9a825', '#00838f', '#ad1457', '#d84315'];
+
+export const crowdUniforms = { uTime: { value: 0 } };
+
+function crowdMaterial() {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.85 });
+  m.userData.patchKey = 'crowd';
+  m.userData.extraPatch = (shader) => {
+    Object.assign(shader.uniforms, crowdUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float aPart; attribute float aSwing; attribute float aPivot;
+        attribute vec3 aUpper; attribute vec3 aLower; attribute vec3 aSkin; attribute vec4 aAnim; // phase, walk, sit, unused
+        uniform float uTime; varying vec3 vCol;
+        mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.,0.,0., 0.,c,s, 0.,-s,c); }`)
+      .replace('#include <beginnormal_vertex>', `
+        float ph = aAnim.x; float walk = aAnim.y; float sit = aAnim.z;
+        float ang = sin(ph) * 0.55 * walk * aSwing;
+        bool isLeg = aPivot > 0.5 && aPivot < 1.0;
+        if (sit > 0.5 && isLeg) ang = -1.45;          // seated: thighs forward
+        if (sit > 0.5 && !isLeg && aSwing != 0.0) ang = -0.9; // arms forward to handlebar
+        mat3 RR = rotX(ang);
+        vec3 objectNormal = RR * normal;`)
+      .replace('#include <begin_vertex>', `
+        vec3 transformed = position;
+        if (aSwing != 0.0) { transformed.y -= aPivot; transformed = RR * transformed; transformed.y += aPivot; }
+        transformed.y += abs(sin(ph)) * 0.035 * walk;
+        vCol = aPart < 0.5 ? aUpper : (aPart < 1.5 ? aLower : (aPart < 2.5 ? aSkin : vec3(0.05, 0.04, 0.035)));`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCol;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vCol;');
+  };
+  return m;
+}
+
+// A batch of people sharing one InstancedMesh. Each person: {pos, yaw, scale, anim:[phase,walk,sit]}
+class People {
+  constructor(count, long, mat) {
+    this.mesh = new THREE.InstancedMesh(humanGeometry(long), mat, count);
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+    const g = this.mesh.geometry;
+    this.aUpper = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
+    this.aLower = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
+    this.aSkin = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
+    this.aAnim = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4);
+    this.aAnim.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aUpper', this.aUpper); g.setAttribute('aLower', this.aLower);
+    g.setAttribute('aSkin', this.aSkin); g.setAttribute('aAnim', this.aAnim);
+    this.count = count;
+    this.used = 0;
+  }
+  add(upper, lower, skin) {
+    const i = this.used++;
+    const c = new THREE.Color();
+    this.aUpper.setXYZ(i, ...c.set(upper).toArray());
+    this.aLower.setXYZ(i, ...c.set(lower).toArray());
+    this.aSkin.setXYZ(i, ...c.set(skin).toArray());
+    return i;
+  }
+  set(i, pos, yaw, scale, phase, walk, sit) {
+    _m.compose(pos, _q.setFromAxisAngle(_up, yaw), _s.setScalar(scale));
+    this.mesh.setMatrixAt(i, _m);
+    this.aAnim.setXYZW(i, phase, walk, sit, 0);
+  }
+  flush() {
+    this.mesh.count = this.used;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.aAnim.needsUpdate = true;
+  }
+}
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+
+// Skinned crowd variants (see crowd.js). Tints: top garment / bottom garment.
+const MEN = ['crowd_m1', 'crowd_m2', 'crowd_m3'];
+// f3 = sari (blouse + sari with zari border + pallu), f4 = salwar kameez + dupatta (METHODS §22); listed twice = more common
+const WOMEN = ['crowd_f1', 'crowd_f2', 'crowd_f3', 'crowd_f3', 'crowd_f4', 'crowd_f4'];
+const JEANS = ['#ffffff', '#e6e6ea', '#b8bcc4', '#8c8f96'];          // m1/m3 keep their denim texture
+const TOP_W = ['#c2185b', '#e65100', '#2e7d32', '#6a1b9a', '#f9a825', '#00838f', '#ad1457', '#d84315', '#f3e5d0', '#4a6fa5'];
+const BLOUSE = ['#7b1e3a', '#f2c14e', '#1f5f8b', '#2e7d32', '#5e2a84', '#c75b12', '#e9e1d0'];
+const KAMEEZ = ['#f7e7c6', '#b3d4c1', '#f4b6c2', '#9fc5e8', '#e8a87c', '#c9b6e4', '#ffe08a', '#a3c585'];
+const DUPATTA = ['#c2185b', '#e65100', '#00838f', '#6a1b9a', '#f9a825', '#ffffff', '#ad1457', '#2e7d32'];
+function pickLook(V) {
+  if (V.name === 'crowd_m2') return [pick(UPPER), pick(LOWER)];
+  if (V.name.startsWith('crowd_m')) return [pick(UPPER), pick(JEANS)];
+  if (V.name === 'crowd_f3') return [pick(BLOUSE), pick(SARI)];          // top = blouse, bottom = sari + pallu
+  if (V.name === 'crowd_f4') return [pick(KAMEEZ), pick(DUPATTA)];       // top = kameez (incl. its long skirt), bottom = dupatta
+  return [pick(TOP_W), pick(SARI)];
+}
+
+export function createLife(world, layout, obstacles, crowd, parked = []) {
+  const mat = crowdMaterial();
+  for (const V of Object.values(crowd)) world.add(V.mesh);
+  const person = (female) => {
+    const V = crowd[pick(female ? WOMEN : MEN)];
+    const [top, bottom] = pickLook(V);
+    return { V, idx: V.add(top, bottom) };
+  };
+
+  // ---- pedestrians ----
+  const walkers = [];
+  const lanes = [
+    { x: [-5.3, -4.7] }, { x: [-3.9, -3.2] }, { x: [3.2, 3.9] }, { x: [4.7, 5.6] },
+  ];
+  for (let i = 0; i < 150; i++) {
+    const female = rng() < 0.4;
+    const lane = pick(lanes);
+    const standing = rng() < 0.3;
+    walkers.push({
+      ...person(female), standing, clip: standing ? 'idle' : 'walk',
+      pos: new THREE.Vector3(R(lane.x[0], lane.x[1]), 0, R(layout.zMin, layout.zMax)),
+      dir: rng() < 0.5 ? 1 : -1,
+      speed: standing ? 0 : R(1.05, 1.45),
+      scale: R(0.96, 1.04),
+      phase: R(0, 1),
+      yaw: standing ? (lane.x[0] < 0 ? -Math.PI / 2 : Math.PI / 2) + R(-1.2, 1.2) : 0,
+    });
+  }
+  // a chatting group in front of the chai stall
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2;
+    walkers.push({ ...person(k === 3), standing: true, clip: k % 2 ? 'chat' : 'idle', pos: new THREE.Vector3(-4.4 + Math.cos(a) * 0.8, 0, 31 + Math.sin(a) * 0.8), dir: 1, speed: 0, scale: R(0.97, 1.03), phase: R(0, 1), yaw: Math.atan2(-Math.cos(a), -Math.sin(a)) });
+  }
+
+  // ---- traffic ----
+  const vehicles = [];
+  // instanced GLB traffic (vehicles.js); null -> old merged box primitives, one Group per vehicle
+  const nParked = (k) => parked.filter((p) => p.kind === k).length;
+  const fleet = createFleet(world, { auto: 3 + nParked('auto'), bike: 5 + nParked('bike') + 1 });   // +1 = traffic police bike (police.js)
+  function addVehicle(kind, z, dir) {
+    const autoCol = pick(['#c9a83a', '#5f7f3c', '#c9a83a', '#2f3a2f']);
+    let g, h = null;
+    if (fleet) {
+      g = new THREE.Object3D();                       // transform holder only; drawing is instanced
+      h = fleet.add(kind, kind === 'auto' ? AUTO_LIVERY[autoCol] : { paint: pick(BIKE_PAINT) });
+    } else {
+      g = kind === 'auto' ? autoRickshaw(autoCol) : motorbike();
+      mergeStatic(g);
+      world.add(g);
+    }
+    const v = { g, h, spin: 0, kind, dir, z, x: dir < 0 ? -1.8 : 1.8, laneX: dir < 0 ? -1.8 : 1.8, speed: kind === 'auto' ? R(4.5, 6.5) : R(6, 9), riders: [] };
+    const nr = kind === 'auto' ? 1 : (rng() < 0.4 ? 2 : 1);
+    for (let r = 0; r < nr; r++) {
+      const female = kind === 'bike' && r === 1 && rng() < 0.6;
+      v.riders.push({ ...person(female), phase: R(0, 1), seat: kind === 'auto' ? [0, 0.22, 0.55] : [0, 0.14, r === 0 ? -0.05 : -0.5] });
+    }
+    vehicles.push(v);
+  }
+  for (let i = 0; i < 3; i++) addVehicle('auto', R(layout.zMin, layout.zMax), i % 2 ? 1 : -1);
+  for (let i = 0; i < 5; i++) addVehicle('bike', R(layout.zMin, layout.zMax), i % 2 ? -1 : 1);
+  // parked vehicles (world.js): same fleet, no riders, no AI. `ob` = their traffic-obstacle entry, if any
+  if (fleet) for (const p of parked) {
+    const h = fleet.add(p.kind, p.kind === 'auto' ? AUTO_LIVERY[p.colour] : { paint: p.colour });
+    const ob = obstacles.find((o) => Math.hypot(o.x - p.x, o.z - p.z) < 0.5) || null;
+    vehicles.push({ g: new THREE.Object3D(), h, spin: Math.random() * 6, kind: p.kind, dir: 1, z: p.z, x: p.x, laneX: p.x, speed: 0, cur: 0, yaw: p.ry, parked: true, ob, riders: [] });
+  }
+
+  const span = layout.zMax - layout.zMin;
+  const wrap = (z) => (z < layout.zMin ? z + span : z > layout.zMax ? z - span : z);
+  const tmp = new THREE.Vector3();
+
+  // ---- gameplay hooks (drive.js / missions.js, METHODS §23) ----
+  let threat = null;                                   // {x, z, r}: a driven vehicle people step away from
+  const LANE_X = [-4.9, -3.6, 3.6, 5.0];
+  const nearestLane = (x) => LANE_X.reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
+  /** stop and stare at (x, z) for a few seconds (walkers within radius) */
+  function alarm(x, z, radius = 14) {
+    for (const w of walkers) {
+      if (w.hidden || w.busy) continue;
+      const d = Math.hypot(w.pos.x - x, w.pos.z - z);
+      if (d > radius) continue;
+      w.resume = w.resume || !w.standing;
+      w.standing = true;
+      w.pause = R(2.5, 5) + d * 0.05;
+      w.face = Math.atan2(x - w.pos.x, z - w.pos.z);   // models face +z
+    }
+  }
+  /** a rider gets off: stands beside the vehicle staring at it, then walks off to the nearest footpath */
+  function eject(v, r, k) {
+    const side = k % 2 ? 1 : -1;
+    const yaw = v.g.rotation.y;
+    const pos = new THREE.Vector3(side * 1.1, 0, -0.3 * k).applyAxisAngle(_up, yaw).add(v.g.position);
+    pos.y = 0;
+    const w = { V: r.V, idx: r.idx, standing: true, clip: 'idle', pos, dir: rng() < 0.5 ? 1 : -1, speed: R(1.1, 1.4), scale: 1, phase: r.phase,
+      yaw, pause: R(2.5, 4), face: Math.atan2(v.x - pos.x, v.z - pos.z), resume: true, toX: nearestLane(pos.x) };
+    walkers.push(w);
+    return w;
+  }
+  /** player takes vehicle v: riders are pushed off, AI stops (drive.js moves it from now on) */
+  function steal(v) {
+    // owners walking back to reclaim it stop where they are
+    if (v.owners) for (const w of v.owners) if (w.goal === v) { w.goal = null; w.standing = true; w.pause = R(1.5, 3); w.face = Math.atan2(v.x - w.pos.x, v.z - w.pos.z); w.resume = true; }
+    v.reclaimT = null;
+    const owners = [];
+    v.riders.forEach((r, k) => {
+      if (r.walker && !r.owner) release(v, r.walker, v.x + 1.2, v.z);     // a taxi passenger
+      else if (r.walker) owners.push(release(v, r.walker, v.x + (k % 2 ? 1.1 : -1.1), v.z) || r.walker);
+      else owners.push(eject(v, r, k));
+    });
+    if (owners.length) v.owners = owners;           // they may come back for it (abandon)
+    v.riders = [];
+    v.driven = true; v.parked = false;
+    v.yaw = v.g.rotation.y;
+    v.fwd = v.cur ?? v.speed;                         // keep rolling at the speed it had
+  }
+  /** a walker near (x, z) is moved there to wait (taxi mission) */
+  function borrowPassenger(x, z, faceYaw) {
+    let best = null, bd = 1e9;
+    for (const w of walkers) {
+      if (w.hidden || w.busy || w.clip === 'chat') continue;
+      const d = Math.hypot(w.pos.x - x, w.pos.z - z);
+      if (d < bd) { bd = d; best = w; }
+    }
+    if (!best) return null;
+    best.busy = true; best.standing = true; best.clip = 'idle';
+    best.pos.set(x, 0, z); best.pause = 1e9; best.face = faceYaw;
+    return best;
+  }
+  /** walker sits on the auto's rear bench */
+  function board(v, w) {
+    w.hidden = true;
+    v.riders.push({ V: w.V, idx: w.idx, phase: 0, seat: [0, 0.5, -0.72], clip: 'sit', walker: w });
+  }
+  /** passenger gets off at (x, z) and walks away */
+  function release(v, w, x, z) {
+    v.riders = v.riders.filter((r) => r.walker !== w);
+    w.hidden = false; w.busy = false;
+    w.pos.set(x, 0, z); w.standing = true; w.clip = 'idle';
+    w.pause = 2; w.face = Math.atan2(v.x - x, v.z - z); w.resume = true; w.toX = nearestLane(x);
+    return w;
+  }
+  /** the player left stolen vehicle v: after `delay` s, once the player is 7 m away, its owners walk back,
+   *  get on and ride off into traffic again (METHODS §25.5) */
+  function abandon(v, delay = 10) {
+    if (!v.owners || !v.owners.length) return;
+    v.reclaimT = delay;
+  }
+  const SEATS = { auto: [[0, 0.22, 0.55], [0, 0.5, -0.72]], bike: [[0, 0.14, -0.05], [0, 0.14, -0.5]] };
+  let onEvent = () => {};
+  function updateReclaim(dt, who) {
+    for (const v of vehicles) {
+      if (v.reclaimT == null || v.driven || !v.parked) continue;
+      v.reclaimT -= dt;
+      if (v.reclaimT > 0 || v.reclaiming) continue;
+      if (who && Math.hypot(who.x - v.x, who.z - v.z) < 7) continue;
+      const near = v.owners.filter((w) => !w.hidden && !w.busy && Math.hypot(w.pos.x - v.x, w.pos.z - v.z) < 60);
+      if (!near.length) { v.reclaimT = null; v.owners = null; continue; }   // they gave up; it stays parked
+      v.reclaiming = near.length;
+      near.forEach((w, k) => { w.goal = v; w.goalSide = k % 2 ? 1 : -1; w.pause = 0; w.standing = false; w.resume = false; w.toX = undefined; w.clip = 'walk'; });
+    }
+  }
+  function arrive(w) {
+    const v = w.goal; w.goal = null;
+    w.hidden = true;
+    v.riders.push({ V: w.V, idx: w.idx, phase: 0, seat: SEATS[v.kind][Math.min(v.riders.length, 1)], walker: w, owner: true });
+    if (--v.reclaiming > 0) return;
+    // everyone is on: back into traffic
+    v.reclaiming = 0; v.reclaimT = null; v.owners = null;
+    v.parked = false; v.driven = false;
+    v.dir = Math.cos(v.yaw) >= 0 ? 1 : -1;
+    v.laneX = v.dir < 0 ? -1.8 : 1.8;
+    v.speed = v.kind === 'auto' ? R(4.5, 6.5) : R(6, 9); v.cur = 0;
+    if (v.ob) { v.ob.x = 1e4; v.ob.z = 1e4; }       // its parking spot is free now
+    onEvent('reclaim', v);
+  }
+  const setThreat = (t) => { threat = t; };
+
+  /** traffic police bike (police.js): white bike, rider in khaki; positioned by police.js like a driven car */
+  function addPolice(x, z, yaw) {
+    if (!fleet) return null;
+    const h = fleet.add('bike', { paint: '#e9e9e6' });
+    const V = crowd.crowd_m2 || Object.values(crowd)[0];
+    const idx = V.add('#c2a66b', '#a68c58');
+    const v = { g: new THREE.Object3D(), h, spin: 0, kind: 'bike', dir: 1, z, x, laneX: x, speed: 0, cur: 0, yaw, fwd: 0, police: true, driven: true, parked: false,
+      riders: [{ V, idx, phase: 0, seat: [0, 0.14, -0.05] }] };
+    vehicles.push(v);
+    return v;
+  }
+
+  function update(dt, t, player, who = player) {
+    crowdUniforms.uTime.value = t;
+    updateReclaim(dt, who);
+    for (const w of walkers) {
+      if (w.hidden) continue;                          // drawn as a vehicle rider instead
+      if (w.goal) {                                    // an owner walking back to their vehicle
+        const v = w.goal;
+        const side = new THREE.Vector3(w.goalSide * (v.kind === 'auto' ? 1.1 : 0.8), 0, 0).applyAxisAngle(_up, v.yaw);
+        const dx = v.x + side.x - w.pos.x, dz = v.z + side.z - w.pos.z, d = Math.hypot(dx, dz);
+        if (v.driven || !v.parked) { w.goal = null; w.standing = false; w.clip = 'walk'; continue; }
+        if (d < 0.35) { arrive(w); continue; }
+        const step = Math.min(d, 1.4 * dt);
+        w.pos.x += (dx / d) * step; w.pos.z += (dz / d) * step;
+        w.yaw = Math.atan2(dx, dz);
+        w.phase += (dt * 1.4) / (1.35 * w.scale);
+        w.V.set(w.idx, w.pos, w.yaw, w.scale, 'walk', w.phase);
+        continue;
+      }
+      if (threat && !w.busy) {                         // step aside from a driven vehicle
+        const dx = w.pos.x - threat.x, dz = w.pos.z - threat.z;
+        if (dx * dx + dz * dz < threat.r * threat.r) w.pos.x = THREE.MathUtils.clamp(w.pos.x + (dx >= 0 ? 1 : -1) * dt * 4, -5.6, 5.9);
+      }
+      if (w.pause > 0) {                               // staring (theft reaction) / waiting passenger
+        w.pause -= dt;
+        w.yaw = w.face;
+        w.phase += dt / w.V.clips.idle.duration;
+        if (w.pause <= 0 && w.resume) { w.standing = false; w.clip = 'walk'; w.resume = false; }
+        w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', w.phase);
+        continue;
+      }
+      if (w.toX !== undefined && !w.standing) {        // ejected rider heading for the footpath
+        w.pos.x += THREE.MathUtils.clamp(w.toX - w.pos.x, -dt, dt);
+        if (Math.abs(w.toX - w.pos.x) < 0.01) w.toX = undefined;
+      }
+      if (!w.standing) {
+        w.pos.z = wrap(w.pos.z + w.dir * w.speed * dt);
+        w.phase += (dt * w.speed) / (1.35 * w.scale);          // walk clip covers 1.35 m per cycle
+        w.yaw = w.dir > 0 ? 0 : Math.PI;
+      } else {
+        w.phase += dt / w.V.clips[w.clip].duration;
+      }
+      w.V.set(w.idx, w.pos, w.yaw, w.scale, w.clip, w.phase);
+    }
+    const blockers = obstacles.concat(player ? [player] : [], vehicles.filter((o) => o.parked || o.driven));
+    for (const v of vehicles) {
+      let roll = 0;                                    // signed ground speed for the wheels
+      if (v.driven || v.parked) {                      // drive.js writes x, z, yaw, fwd
+        v.g.position.set(v.x, 0, v.z);
+        v.g.rotation.y = v.yaw;
+        roll = v.driven ? v.fwd : 0;
+        if (v.ob) { v.ob.x = v.x; v.ob.z = v.z; }
+      } else {
+        // obstacle avoidance: shift lane when a cow / parked thing / the player is just ahead; brake if boxed in
+        let target = v.laneX, want = v.speed;
+        for (const o of blockers) {
+          if (o === v) continue;
+          const ahead = (o.z - v.z) * v.dir;
+          if (ahead > 0 && ahead < 9 && Math.abs(o.x - v.x) < 1.6) target = o.x + (o.x > v.x ? -1.9 : 1.9);
+          if (ahead > 0 && ahead < 3.2 && Math.abs(o.x - v.x) < 1.1) want = 0;
+        }
+        target = THREE.MathUtils.clamp(target, -3.4, 3.4);
+        v.cur = (v.cur ?? v.speed) + (want - (v.cur ?? v.speed)) * Math.min(1, dt * 2.5);
+        v.x += (target - v.x) * Math.min(1, dt * 1.5);
+        v.z = wrap(v.z + v.dir * v.cur * dt);
+        // never drive *through* a cow or a parked/driven vehicle (METHODS §25.6): circles, push out, slow down.
+        // The lane-shift above only looks ahead, so a cow stepping in from the side used to end up inside an auto.
+        const rv = v.kind === 'auto' ? 1.15 : 0.8;
+        for (const o of obstacles) {
+          const dx = v.x - o.x, dz = v.z - o.z, d = Math.hypot(dx, dz), min = rv + 0.9;
+          if (d < min && d > 1e-4) { v.x += (dx / d) * (min - d); v.z += (dz / d) * (min - d); v.cur *= 0.5; }
+        }
+        for (const o of vehicles) {
+          if (o === v || !(o.parked || o.driven)) continue;
+          const dx = v.x - o.x, dz = v.z - o.z, d = Math.hypot(dx, dz), min = rv + (o.kind === 'auto' ? 1.15 : 0.8);
+          if (d < min && d > 1e-4) { v.x += (dx / d) * (min - d); v.z += (dz / d) * (min - d); v.cur *= 0.5; }
+        }
+        const yaw = v.dir > 0 ? 0 : Math.PI;
+        v.g.position.set(v.x, 0, v.z);
+        v.g.rotation.y = yaw + (target - v.x) * 0.08 * v.dir;
+        roll = v.cur;
+      }
+      if (v.h) {
+        v.spin = (v.spin + (roll * dt) / fleet.radius(v.kind)) % (Math.PI * 2); // rolling: angle = distance / r
+        fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.driven ? v.lean || 0 : 0);
+      }
+      for (const r of v.riders) {
+        tmp.set(r.seat[0], r.seat[1], r.seat[2]).applyAxisAngle(_up, v.g.rotation.y).add(v.g.position);
+        r.phase += dt / 5;
+        r.V.set(r.idx, tmp, v.g.rotation.y, 1, r.clip || 'ride', r.phase);
+      }
+    }
+    if (fleet) fleet.flush();
+    for (const V of Object.values(crowd)) V.flush();
+  }
+  return { update, vehicles, walkers, crowd, crowdMaterial: mat, steal, alarm, borrowPassenger, board, release, setThreat, abandon, addPolice,
+    set onEvent(f) { onEvent = f; } };
+}
+
+// Stand-alone animated human for the player (same shader).
+export function createPlayerVisual(mat) {
+  const P = new People(1, false, mat);
+  P.add('#2f4d6b', '#3a3530', '#8d5a3b');
+  P.set(0, new THREE.Vector3(), 0, 1, 0, 0, 0);
+  P.flush();
+  return P;
+}

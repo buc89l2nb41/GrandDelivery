@@ -1,0 +1,195 @@
+// Camera rig: free-fly camera and a simple third-person follow camera.
+// Coordinates are in "street space" (camera and player are children of the world group).
+import * as THREE from 'three';
+import { emitKey } from './keys.js';
+
+export const PRESETS = {
+  1: { pos: [-2.2, 1.65, 44], yaw: -0.2, pitch: 0.04 },   // hero: street level, train to the right
+  2: { pos: [-2.5, 7.5, 58], yaw: -0.2, pitch: -0.12 },    // elevated street view
+  3: { pos: [7.2, 1.7, 10], yaw: -0.4, pitch: 0.08 },        // beside the tracks
+  4: { pos: [-55, 48, 80], yaw: -0.75, pitch: -0.5 },      // overview
+};
+
+export class CameraRig {
+  constructor(camera, dom, playerParent, playerVisual = null) {
+    this.camera = camera;
+    this.mode = 'free';
+    this.yaw = 0; this.pitch = 0;
+    this.keys = new Set();
+    this.speed = 6;
+
+    // Third-person proxy character (grey capsule)
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 1.1, 4, 12), new THREE.MeshStandardMaterial({ color: '#8f8a82', roughness: 0.8 }));
+    body.position.y = 0.83;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), new THREE.MeshStandardMaterial({ color: '#6a4c38', roughness: 0.7 }));
+    head.position.y = 1.62;
+    this.player = new THREE.Group();
+    if (playerVisual) this.player.add(playerVisual); else this.player.add(body, head);
+    this.moveSpeed = 0;
+    for (const m of [body, head]) m.castShadow = m.receiveShadow = true;
+    this.player.position.set(-1, 0, 38);
+    this.player.visible = false;
+    playerParent.add(this.player);
+    this.camYaw = 0; this.camPitch = -0.12;
+    this.sens = 1;            // mouse sensitivity (pause menu)
+    this.pad = null;          // analog input from a gamepad, refreshed by pollPad() (METHODS §24.6)
+    this.padPrev = [];
+    this.drive = null;        // vehicle being driven (drive.js): WASD steers it, camera chases it
+    this.sinceDrag = 99;
+
+    let dragging = false, lx = 0, ly = 0;
+    dom.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; dom.setPointerCapture(e.pointerId); });
+    dom.addEventListener('pointerup', (e) => { dragging = false; dom.releasePointerCapture(e.pointerId); });
+    dom.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = (e.clientX - lx) * 0.0035 * this.sens, dy = (e.clientY - ly) * 0.0035 * this.sens;
+      lx = e.clientX; ly = e.clientY;
+      if (this.mode === 'free') { this.yaw -= dx; this.pitch = THREE.MathUtils.clamp(this.pitch - dy, -1.5, 1.5); }
+      else { this.camYaw -= dx; this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy, -0.9, 0.5); this.sinceDrag = 0; }
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT') return;
+      this.keys.add(e.code);
+      if (e.code === 'KeyC') this.toggleMode();
+      if (PRESETS[e.key]) this.setPreset(e.key);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  setPreset(k) {
+    const p = PRESETS[k];
+    this.mode = 'free';
+    this.player.visible = false;
+    this.camera.position.set(...p.pos);
+    this.yaw = p.yaw; this.pitch = p.pitch;
+  }
+
+  toggleMode() {
+    if (this.drive) return;   // get out of the vehicle first (F)
+    if (this.mode === 'free') {
+      this.mode = 'third';
+      this.player.visible = true;
+      this.player.position.set(this.camera.position.x, 0, this.camera.position.z - 4);
+      this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, -5.5, 10.8);
+      this.camYaw = this.yaw;
+    } else {
+      this.mode = 'free';
+      this.player.visible = false;
+      this.yaw = this.camYaw; this.pitch = this.camPitch;
+    }
+  }
+
+  /** Camera collision (METHODS §25.4): the follow cameras sit on a boom from the pivot along dir. Where the boom
+   *  would cross a wall plane (shop fronts x = -5.7, the embankment/kiosk side x = 12, the ground y = 0.35) it
+   *  is shortened to the hit point (minus a margin) instead of sliding the camera sideways, which kept the
+   *  character centred but swung the view. It snaps in at once and eases back out (no popping in/out). */
+  boomLength(pivot, dir, want, dt) {
+    let len = want;
+    const hit = (p, d, plane, side) => {        // distance along d to reach coordinate `plane`, if heading out
+      if (side * d <= 1e-4) return Infinity;
+      return (plane - p) / d;
+    };
+    len = Math.min(len, hit(pivot.x, dir.x, -5.7, -1) - 0.25, hit(pivot.x, dir.x, 12, 1) - 0.25, hit(pivot.y, dir.y, 0.35, -1));
+    len = Math.max(0.35, len);
+    this.boom = this.boom === undefined ? len : len < this.boom ? len : this.boom + (len - this.boom) * Math.min(1, dt * 3);
+    return this.boom;
+  }
+
+  axis() {
+    const k = this.keys, p = this.pad;
+    const a = {
+      f: (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0),
+      r: (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0),
+      u: (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0),
+      fast: k.has('ShiftLeft') || k.has('ShiftRight'),
+    };
+    if (p) {   // keyboard wins when both are pressed
+      const f = this.drive ? p.rt - p.lt || -p.ly : -p.ly;
+      if (!a.f && Math.abs(f) > 0.15) a.f = f;
+      if (!a.r && Math.abs(p.lx) > 0.15) a.r = p.lx;
+      a.fast = a.fast || p.run;
+    }
+    const t = this.touch;   // virtual stick (touch.js)
+    if (t) {
+      if (!a.f && Math.abs(t.f) > 0.12) a.f = t.f;
+      if (!a.r && Math.abs(t.r) > 0.12) a.r = t.r;
+      a.fast = a.fast || t.run;
+    }
+    return a;
+  }
+
+  /** Standard-mapping gamepad: sticks/triggers are read as analog axes; buttons are turned into the same
+   *  key events the keyboard sends (A=F, X=G horn, Y=E, B=Shift, Back=X, Start=Esc, D-pad up = C, R3 = R). */
+  pollPad(dt) {
+    const gp = navigator.getGamepads ? [...navigator.getGamepads()].find((g) => g && g.connected) : null;
+    if (!gp) { this.pad = null; return; }
+    const dz = (v) => (Math.abs(v) < 0.15 ? 0 : v);
+    const b = (i) => !!gp.buttons[i] && gp.buttons[i].pressed;
+    const t = (i) => (gp.buttons[i] ? gp.buttons[i].value : 0);
+    this.pad = { lx: dz(gp.axes[0] || 0), ly: dz(gp.axes[1] || 0), rt: t(7), lt: t(6), run: b(1) };
+    const rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
+    if (rx || ry) {
+      if (this.mode === 'free') { this.yaw -= rx * 2.2 * dt; this.pitch = THREE.MathUtils.clamp(this.pitch - ry * 1.6 * dt, -1.5, 1.5); }
+      else { this.camYaw -= rx * 2.6 * dt * this.sens; this.camPitch = THREE.MathUtils.clamp(this.camPitch - ry * 1.6 * dt, -0.9, 0.5); this.sinceDrag = 0; }
+    }
+    const MAP = { 0: 'KeyF', 2: 'KeyG', 3: 'KeyE', 8: 'KeyX', 9: 'Escape', 12: 'KeyC', 11: 'KeyR' };
+    for (const [i, code] of Object.entries(MAP)) {
+      const now = b(+i), was = !!this.padPrev[i];
+      if (now !== was) emitKey(now ? 'keydown' : 'keyup', code);
+      this.padPrev[i] = now;
+    }
+  }
+
+  update(dt) {
+    const a = this.axis();
+    if (this.mode === 'free') {
+      const sp = this.speed * (a.fast ? 4 : 1) * dt;
+      const fwd = new THREE.Vector3(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch));
+      const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      this.camera.position.addScaledVector(fwd, a.f * sp).addScaledVector(right, a.r * sp);
+      this.camera.position.y = Math.max(0.3, this.camera.position.y + a.u * sp);
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    } else if (this.drive) {
+      // chase camera: swings back behind the vehicle (camYaw = heading + pi) unless the user dragged recently
+      const v = this.drive;
+      this.moveSpeed = 0;
+      this.sinceDrag += dt;
+      if (this.sinceDrag > 1.2) {
+        let d = v.yaw + Math.PI - this.camYaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+        this.camYaw += d * Math.min(1, dt * 2.5);
+        this.camPitch += (-0.16 - this.camPitch) * Math.min(1, dt * 2);
+      }
+      const dist = v.kind === 'auto' ? 6.2 : 5.0;
+      const pivot = new THREE.Vector3(v.x, 1.7, v.z);
+      const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch));
+      this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, dist, dt));
+      this.camera.position.y = Math.max(0.5, this.camera.position.y);
+      this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
+    } else {
+      // walk 1.6 m/s, run 5 m/s (Shift); the avatar matches clip playback rate to this speed
+      const sp = (a.fast ? 5.0 : 1.6) * dt;
+      const fwd = new THREE.Vector3(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw));
+      const right = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
+      const mv = fwd.multiplyScalar(a.f).addScaledVector(right, a.r);
+      this.moveSpeed = mv.lengthSq() > 0 ? (a.fast ? 5.0 : 1.6) : 0;
+      this.player.rotation.z = 0;   // drive.js leans the rider with the bike
+      if (mv.lengthSq() > 0) {
+        mv.normalize();
+        this.player.position.addScaledVector(mv, sp);
+        this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, -5.5, 10.8);
+        const target = Math.atan2(mv.x, mv.z); // character model faces +z
+        let d = target - this.player.rotation.y;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        this.player.rotation.y += d * Math.min(1, dt * 10);
+      }
+      const right2 = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).multiplyScalar(0.6); // over-the-shoulder
+      const pivot = this.player.position.clone().add(new THREE.Vector3(0, 1.6, 0)).add(right2);
+      pivot.x = THREE.MathUtils.clamp(pivot.x, -5.5, 11.8);
+      const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch));
+      this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, 4.2, dt));
+      this.camera.position.y = Math.max(0.4, this.camera.position.y);
+      this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
+    }
+  }
+}

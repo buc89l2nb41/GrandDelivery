@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hero Scene — Blockout</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    canvas { display: block; }
+    #help {
+      position: fixed; right: 12px; bottom: 12px; color: #fff; font: 12px/1.5 system-ui, sans-serif;
+      background: rgba(0,0,0,.45); padding: 8px 10px; border-radius: 6px; pointer-events: none;
+    }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #ddd; font: 14px system-ui; }
+  </style>
+</head>
+<body>
+  <div id="loading">Loading…</div>
+  <div id="help">
+    드래그: 시점 · WASD: 이동 · Q/E: 아래/위 · Shift: 빠르게<br />
+    1–4: 프리셋 카메라 · C: 자유/3인칭 전환 · H: 튜닝 패널 · P: 기차 정지
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,153 @@
+// Stealing and driving vehicles (METHODS §23).
+// F near an auto-rickshaw or motorbike (parked or moving): its riders are pushed off (life.steal ->
+// they stand and stare, then walk to the footpath), nearby people stop and look (life.alarm), and the
+// player sits in the vehicle playing the 'ride' clip. WASD drives it with a small arcade model:
+//   speed  fwd += throttle * accel (S brakes, then reverses slowly), rolling drag, top speed per kind
+//   steer  bicycle model: yawRate = fwd * tan(steer) / wheelbase; max steer shrinks with speed
+//   world  x clamped between the shop fronts and the kiosks (the railway embankment is beyond them),
+//          z clamped to the street; vehicles and cows are circles that push back and kill speed.
+// F again (below 3 m/s) parks it where it stands; it stays stealable and keeps blocking traffic.
+import * as THREE from 'three';
+
+const SPEC = {
+  auto: { label: '오토릭샤', max: 11, rev: 3, accel: 3.4, brake: 8, steer: 0.55, wheelbase: 1.9, radius: 1.15, seat: [0, 0.22, 0.55] },
+  bike: { label: '오토바이', max: 16, rev: 2, accel: 5.0, brake: 10, steer: 0.5, wheelbase: 1.3, radius: 0.8, seat: [0, 0.14, -0.05] },
+};
+const X_MIN = -5.2, X_MAX = 5.8;
+const _up = new THREE.Vector3(0, 1, 0), _fw = new THREE.Vector3(0, 0, 1);
+
+export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => {} }) {
+  let v = null;            // the vehicle being driven
+  let last = null;         // the one most recently left (retry brings it back, METHODS §25.3)
+  let steer = 0, bumpCd = 0, throttle = 0, horn = false, lean = 0;
+  const seat = new THREE.Vector3();
+
+  const nearest = () => {
+    const p = rig.player.position;
+    let best = null, bd = 1e9;
+    for (const o of life.vehicles) {
+      if (o.driven) continue;
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      const reach = o.kind === 'auto' ? 2.4 : 2.0;
+      if (d < reach && d < bd) { bd = d; best = o; }
+    }
+    return best;
+  };
+
+  function enter(o) {
+    const moving = !o.parked && (o.cur ?? o.speed) > 0.5;
+    const hadRiders = o.riders.length;
+    life.steal(o);
+    o.fwd = Math.min(o.fwd || 0, 3);           // the scuffle slows it down
+    v = o; steer = 0;
+    rig.drive = o;
+    rig.sinceDrag = 99;
+    life.alarm(o.x, o.z, 14);
+    const what = SPEC[o.kind].label;
+    hud.toast(hadRiders ? `${what} 탈취! 사람들이 쳐다봅니다` : `${what}에 올라탔습니다`, 2.2);
+    onEvent('steal', { vehicle: o, moving, hadRiders });
+  }
+
+  function exit(force = false) {
+    if (!v) return;
+    if (!force && Math.abs(v.fwd) > 3) { hud.toast('속도를 줄여야 내릴 수 있어요', 1.4); return; }
+    const o = v;
+    o.driven = false; o.parked = true; o.fwd = 0;
+    last = o;
+    life.abandon(o);          // its owners may come back for it (METHODS §25.5)
+    // step off on the left side of the vehicle (the kerb side in left-hand traffic)
+    const side = new THREE.Vector3(o.kind === 'auto' ? 1.1 : 0.8, 0, 0).applyAxisAngle(_up, o.yaw);
+    rig.player.position.set(o.x + side.x, 0, o.z + side.z);
+    rig.player.position.x = THREE.MathUtils.clamp(rig.player.position.x, -5.5, 10.8);
+    rig.player.rotation.y = o.yaw;
+    rig.drive = null;
+    rig.camYaw = o.yaw + Math.PI;
+    life.setThreat(null);
+    o.lean = 0; rig.player.rotation.z = 0; lean = 0;
+    if (horn) { horn = false; onEvent('horn', { on: false }); }
+    v = null;
+    onEvent('exit', { vehicle: o });
+  }
+
+  // G = horn (held). People in front step aside from a wider circle while it sounds.
+  window.addEventListener('keydown', (e) => { if (e.code === 'KeyG' && v) { if (!horn) onEvent('horn', { on: true, kind: v.kind }); horn = true; } });
+  window.addEventListener('keyup', (e) => { if (e.code === 'KeyG' && horn) { horn = false; onEvent('horn', { on: false }); } });
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyF' || e.repeat || rig.mode !== 'third') return;
+    if (v) exit();
+    else { const o = nearest(); if (o) enter(o); }
+  });
+
+  function update(dt) {
+    if (v && rig.mode !== 'third') exit(true);  // camera preset / free cam pulls the player out
+    if (!v) return;
+    const S = SPEC[v.kind], a = rig.axis();
+    throttle += ((a.f > 0 ? a.f : 0) - throttle) * Math.min(1, dt * 8);
+    // longitudinal
+    if (a.f > 0) v.fwd += (v.fwd < 0 ? S.brake : S.accel) * dt;
+    else if (a.f < 0) v.fwd -= (v.fwd > 0 ? S.brake : S.accel * 0.6) * dt;
+    else v.fwd -= Math.sign(v.fwd) * Math.min(Math.abs(v.fwd), (1.2 + 0.04 * v.fwd * v.fwd) * dt);
+    v.fwd = THREE.MathUtils.clamp(v.fwd, -S.rev, S.max);
+    // lateral: D = right = yaw decreases (model faces +z, so +yaw turns towards +x = the driver's left)
+    const maxSteer = S.steer * (1 - 0.55 * Math.min(1, Math.abs(v.fwd) / S.max));
+    steer += (-a.r * maxSteer - steer) * Math.min(1, dt * 6);
+    const yawRate = v.fwd * Math.tan(steer) / S.wheelbase;
+    v.yaw += yawRate * dt;
+    // lean (METHODS §24.2): a bike leans into the turn by atan(v·ω/g), capped at 0.42 rad; the auto's body
+    // rolls slightly *out* of the turn. Positive yawRate turns left (+x), and a roll of -θ about the
+    // forward axis tips the top towards +x, hence the minus sign for the bike.
+    const ideal = Math.atan(Math.abs(v.fwd) * yawRate * Math.sign(v.fwd || 1) / 9.8);
+    const want = v.kind === 'bike' ? -THREE.MathUtils.clamp(ideal, -0.42, 0.42) : THREE.MathUtils.clamp(ideal, -0.4, 0.4) * 0.15;
+    lean += (want - lean) * Math.min(1, dt * 5);
+    v.lean = lean;
+    v.x += Math.sin(v.yaw) * v.fwd * dt;
+    v.z += Math.cos(v.yaw) * v.fwd * dt;
+    // world bounds: kerb-to-kiosk corridor and the street's ends
+    bumpCd -= dt;
+    let hit = 0;
+    if (v.x < X_MIN || v.x > X_MAX) { v.x = THREE.MathUtils.clamp(v.x, X_MIN, X_MAX); hit = Math.abs(v.fwd * Math.sin(v.yaw)) + Math.abs(v.fwd) * 0.3; }
+    const zLo = layout.zMin - 25, zHi = layout.zMax + 12;
+    if (v.z < zLo || v.z > zHi) { v.z = THREE.MathUtils.clamp(v.z, zLo, zHi); hit = Math.abs(v.fwd); }
+    // other vehicles and cows: circle vs circle, push out along the contact normal
+    const others = life.vehicles.filter((o) => o !== v).map((o) => ({ x: o.x, z: o.z, r: SPEC[o.kind].radius }))
+      .concat(cattle ? cattle.cows.map((c) => ({ x: c.root.position.x, z: c.root.position.z, r: 0.9 })) : []);
+    for (const o of others) {
+      const dx = v.x - o.x, dz = v.z - o.z, d = Math.hypot(dx, dz), min = S.radius + o.r;
+      if (d < min && d > 1e-4) {
+        v.x += (dx / d) * (min - d); v.z += (dz / d) * (min - d);
+        hit = Math.max(hit, Math.abs(v.fwd));
+      }
+    }
+    if (hit > 0) {
+      v.fwd *= hit > 4 ? -0.25 : 0.5;
+      if (hit > 4 && bumpCd <= 0) { bumpCd = 1; hud.hit(); hud.toast('쿵!', 0.8); onEvent('crash', { speed: hit }); }
+    }
+    const reach = horn ? 4 : 2;      // the horn clears a longer stretch ahead
+    life.setThreat(Math.abs(v.fwd) > 1 || horn ? { x: v.x + Math.sin(v.yaw) * reach, z: v.z + Math.cos(v.yaw) * reach, r: (horn ? 3.6 : 2.2) + Math.abs(v.fwd) * 0.15 } : null);
+    // player rides in the seat (same offsets as the crowd riders in life.js), tilted with the lean
+    seat.set(...S.seat).applyAxisAngle(_fw, lean).applyAxisAngle(_up, v.yaw);
+    rig.player.position.set(v.x + seat.x, seat.y, v.z + seat.z);
+    rig.player.rotation.set(0, v.yaw, lean);
+  }
+
+  return {
+    update,
+    exit,
+    get active() { return !!v; },
+    get vehicle() { return v; },
+    get last() { return last; },
+    get kind() { return v ? v.kind : null; },
+    get speed() { return v ? Math.abs(v.fwd) : 0; },
+    get throttle() { return v ? throttle : 0; },
+    get horn() { return horn; },
+    get max() { return v ? SPEC[v.kind].max : 1; },
+    /** the vehicle F would take right now (minimap highlight) */
+    nearest: () => (v || rig.mode !== 'third' ? null : nearest()),
+    /** hint line for the HUD */
+    hint() {
+      if (v) return `W/S 가속·브레이크 · A/D 조향 · G 경적 · F 내리기 · ${Math.round(Math.abs(v.fwd) * 3.6)} km/h`;
+      const o = rig.mode === 'third' ? nearest() : null;
+      return o ? `F: ${SPEC[o.kind].label} ${o.riders.length ? '훔쳐 타기' : '타기'}` : null;
+    },
+  };
+}

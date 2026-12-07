@@ -1,0 +1,531 @@
+import * as THREE from 'three';
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+import { CSM } from 'three/addons/csm/CSM.js';
+import { buildWorld, LAYOUT } from './world.js';
+import { loadAtmosphere, createSky, hazeUniforms, patchHaze } from './atmosphere.js';
+import { createPost } from './post.js';
+import { CameraRig } from './controls.js';
+import { initLoaders } from './materials.js';
+import { createTrees, leafUniforms } from './trees.js';
+import { createLife, createPlayerVisual } from './life.js';
+import { loadProps } from './props.js';
+import { loadCharacter, Avatar } from './characters.js';
+import { loadCrowd } from './crowd.js';
+import { createCattle } from './cattle.js';
+import { createDust } from './fx.js';
+import { createHUD, createMarker } from './hud.js';
+import { loadVehicles } from './vehicles.js';
+import { createDriving } from './drive.js';
+import { createMissions } from './missions.js';
+import { createAudio } from './audio.js';
+import { loadSave, writeSave, clearSave } from './save.js';
+import { createPause } from './pause.js';
+import { createPolice } from './police.js';
+import { createKeymap, ACTIONS } from './keys.js';
+import { createTouch } from './touch.js';
+import { createGhost } from './ghost.js';
+
+// ---------- tunable look (defaults = current best match to the reference mood) ----------
+const params = {
+  exposure: 0.72,       // 2026-12-07: 0.9 -> 0.72 with the haze/sky/sun cuts below (was too bright; METHODS §26)
+  sunIntensity: 3.2,
+  sunColor: '#ffc994',
+  sunOffsetDeg: -50,    // sun azimuth relative to the street's far end (+ = right, over the tracks)
+  sunElevDeg: 14,       // light elevation (shadow length); the haze glow follows the HDRI sun
+  envIntensity: 0.4,
+  skyIntensity: 0.7,
+  fogDensity: 0.0045,
+  fogFalloff: 0.09,
+  fogBase: 0.0006,
+  fogColor: '#c9a98a',
+  sunFogColor: '#ffb46a',
+  mieExp: 6,
+  mieStrength: 0.3,
+  fogIntensity: 0.38,
+  godRays: 0.25,
+  dust: 1.0,
+  bloomStrength: 0.2,
+  bloomThreshold: 1.1,
+  aoIntensity: 1.0,
+  saturation: 0.95,
+  contrast: 1.12,
+  vignette: 0.35,
+  trainSpeed: 9,
+  trainRunning: true,
+};
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+document.body.appendChild(renderer.domElement);
+initLoaders(renderer);
+await loadVehicles(); // procedural GLB vehicles (METHODS §20); world.js/life.js fall back to primitives if absent
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xffffff, 0.01); // enables USE_FOG; colour/density come from hazeUniforms
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 2500);
+
+const { world, train, treeSpots, cowSpots, parked } = buildWorld();
+scene.add(world);
+world.add(camera);
+world.add(createTrees(treeSpots));
+
+// ---------- sky, sun, cascaded shadows ----------
+const atmo = await loadAtmosphere(renderer, '/hdri/plains_sunset_2k.hdr');
+scene.environment = atmo.envTex;
+const sky = createSky(atmo.hdrTex);
+scene.add(sky);
+console.log('[hero] HDRI sun elevation', atmo.sun.elevationDeg.toFixed(1), 'deg');
+hazeUniforms.uSunDir.value.copy(atmo.sun.dir);
+const sunDir = new THREE.Vector3();
+function updateSunDir() {
+  const d = atmo.sun.dir;
+  const az = Math.atan2(d.x, d.z);
+  const el = THREE.MathUtils.degToRad(params.sunElevDeg);
+  sunDir.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+}
+function orientWorld() {
+  // Rotate the street so the HDRI sun sits at sunOffsetDeg to the right of the street's far end (-z).
+  const azW = Math.atan2(atmo.sun.dir.x, atmo.sun.dir.z);
+  const a = THREE.MathUtils.degToRad(params.sunOffsetDeg);
+  world.rotation.y = azW - Math.atan2(Math.sin(a), -Math.cos(a));
+  world.updateMatrixWorld(true);
+}
+updateSunDir();
+const csm = new CSM({
+  maxFar: 260, cascades: 3, mode: 'practical', parent: scene, shadowMapSize: 2048,
+  lightDirection: sunDir.clone().negate(), camera, lightIntensity: params.sunIntensity, lightMargin: 120, lightFar: 800,
+});
+csm.fade = true;
+for (const l of csm.lights) { l.shadow.bias = -0.0002; l.shadow.normalBias = 0.04; }
+
+const setupMaterial = (m) => {
+  if (!m || m.userData.csmDone || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) return;
+  m.userData.csmDone = true;
+  csm.setupMaterial(m);
+  patchHaze(m);
+};
+
+// ---------- life, props, effects ----------
+const obstacles = [{ x: 1.0, z: 30 }, { x: -3.0, z: 8 }, { x: 2.6, z: -20 }, { x: 0.5, z: -70 }, { x: -3.1, z: 18 }, { x: -2.6, z: -34 }, { x: 3.1, z: -58 }];
+const crowd = await loadCrowd({ crowd_m1: 60, crowd_m2: 52, crowd_m3: 50, crowd_f1: 30, crowd_f2: 25, crowd_f3: 45, crowd_f4: 45 }, setupMaterial);
+const life = createLife(world, LAYOUT, obstacles, crowd, parked);
+const cattle = await createCattle(world, cowSpots, obstacles, setupMaterial);
+// player: MPFB skinned character (falls back to the instanced capsule person if the GLB is missing)
+let avatar = null, playerVisual = null;
+try { avatar = new Avatar(await loadCharacter('player_m', setupMaterial)); }
+catch (e) { console.warn('player GLB failed, using capsule', e); playerVisual = createPlayerVisual(life.crowdMaterial); }
+const rig = new CameraRig(camera, renderer.domElement, world, avatar ? avatar.root : playerVisual.mesh);
+rig.setPreset(1);
+const propCount = await loadProps(world, LAYOUT, setupMaterial);
+const dust = createDust();
+scene.add(dust);
+
+const markerA = createMarker('#f2a23a');
+const markerB = createMarker('#4fc3f7');
+world.add(markerA, markerB);
+
+scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(setupMaterial); });
+const post = createPost(renderer, scene, camera);
+// GTAO renders its depth/normal prepass with an override material that knows nothing about our
+// texture-skinned instancing (people would be stamped in bind pose), so hide the crowd for that pass.
+{
+  const gtaoRender = post.gtao.render.bind(post.gtao);
+  const crowdMeshes = Object.values(crowd).map((V) => V.mesh);
+  post.gtao.render = (...a) => { for (const m of crowdMeshes) m.visible = false; gtaoRender(...a); for (const m of crowdMeshes) m.visible = true; };
+}
+
+let brightness = 1;   // player setting (pause menu), multiplies the tuned exposure
+function applyParams() {
+  renderer.toneMappingExposure = params.exposure * brightness;
+  for (const l of csm.lights) { l.intensity = params.sunIntensity; l.color.set(params.sunColor); }
+  scene.environmentIntensity = params.envIntensity;
+  sky.material.uniforms.uSkyIntensity.value = params.skyIntensity;
+  hazeUniforms.uFogDensity.value = params.fogDensity;
+  hazeUniforms.uFogHeightFalloff.value = params.fogFalloff;
+  hazeUniforms.uFogBase.value = params.fogBase;
+  hazeUniforms.uFogColor.value.set(params.fogColor);
+  hazeUniforms.uSunFogColor.value.set(params.sunFogColor);
+  hazeUniforms.uMieExp.value = params.mieExp;
+  hazeUniforms.uMieStrength.value = params.mieStrength;
+  hazeUniforms.uFogIntensity.value = params.fogIntensity;
+  post.bloom.strength = params.bloomStrength;
+  post.bloom.threshold = params.bloomThreshold;
+  post.gtao.blendIntensity = params.aoIntensity;
+  post.godrays.uniforms.uIntensity.value = params.godRays;
+  dust.material.uniforms.uIntensity.value = params.dust;
+  post.grade.uniforms.uSaturation.value = params.saturation;
+  post.grade.uniforms.uContrast.value = params.contrast;
+  post.grade.uniforms.uVignette.value = params.vignette;
+  updateSunDir();
+  orientWorld();
+  dust.material.uniforms.uSunDir.value.copy(atmo.sun.dir);
+}
+applyParams();
+
+// ---------- tuning GUI ----------
+const gui = new GUI({ title: 'Look tuning (H)' });
+gui.close();
+Object.assign(gui.domElement.style, { top: 'auto', bottom: '64px' });
+const fL = gui.addFolder('Light');
+fL.add(params, 'exposure', 0.2, 3, 0.01);
+fL.add(params, 'sunIntensity', 0, 10, 0.05);
+fL.addColor(params, 'sunColor');
+fL.add(params, 'sunOffsetDeg', -180, 180, 1);
+fL.add(params, 'sunElevDeg', 2, 60, 0.5);
+fL.add(params, 'envIntensity', 0, 2, 0.01);
+fL.add(params, 'skyIntensity', 0, 4, 0.01);
+const fF = gui.addFolder('Haze');
+fF.add(params, 'fogDensity', 0, 0.06, 0.0005);
+fF.add(params, 'fogFalloff', 0.005, 0.5, 0.005);
+fF.add(params, 'fogBase', 0, 0.01, 0.0001);
+fF.addColor(params, 'fogColor');
+fF.addColor(params, 'sunFogColor');
+fF.add(params, 'mieExp', 1, 32, 0.5);
+fF.add(params, 'mieStrength', 0, 5, 0.05);
+fF.add(params, 'fogIntensity', 0, 3, 0.01);
+fF.add(params, 'godRays', 0, 2, 0.01);
+fF.add(params, 'dust', 0, 4, 0.05);
+const fP = gui.addFolder('Post');
+fP.add(params, 'bloomStrength', 0, 2, 0.01);
+fP.add(params, 'bloomThreshold', 0, 5, 0.05);
+fP.add(params, 'aoIntensity', 0, 2, 0.01);
+fP.add(params, 'saturation', 0, 2, 0.01);
+fP.add(params, 'contrast', 0.5, 1.5, 0.01);
+fP.add(params, 'vignette', 0, 1, 0.01);
+const fT = gui.addFolder('Train');
+fT.add(params, 'trainSpeed', 0, 25, 0.5);
+fT.add(params, 'trainRunning');
+gui.onChange(applyParams);
+
+// ---------- HUD + delivery mission ----------
+const hud = createHUD();
+let hudHidden = false;
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyH') gui._closed ? gui.open() : gui.close();
+  if (e.code === 'KeyP') { params.trainRunning = !params.trainRunning; gui.controllersRecursive().forEach((c) => c.updateDisplay()); }
+  if (e.code === 'KeyU') { hudHidden = !hudHidden; hud.setVisible(!hudHidden); }
+});
+const START = new THREE.Vector3(-1, 0, 38);
+const PICKUP = { x: -4.2, z: 28.5, name: '럭키 차이 코너' };
+const DROPS = [
+  { x: 5.0, z: -62, name: '라주 모바일 포인트' }, { x: -4.6, z: -88, name: '굽타 키라나 스토어' }, { x: 5.2, z: -30, name: '쿠마르 사이클 웍스' },
+];
+const save = loadSave();              // money, records, ghost, settings (METHODS §24.4)
+const game = { state: 'pickup', drop: DROPS[0], dropIdx: 0, timer: 0, money: save.money, health: 100, hitCd: 0, sinceHit: 10 };
+const audio = createAudio();
+for (const ev of ['keydown', 'pointerdown']) window.addEventListener(ev, () => audio.unlock());
+let shake = 0;
+hud.setMoney(game.money);
+hud.setHealth(game.health);
+function missionUI() {
+  const steps = [`${PICKUP.name}에서 소포 받기`, `${game.drop.name}까지 배달`, '보상 받기 ₹500'];
+  const idx = game.state === 'pickup' ? 0 : game.state === 'deliver' ? 1 : 3;
+  hud.setMission('급한 소포 배달', 'चाय वाले भैया का पार्सल', steps, idx);
+}
+missionUI();
+markerA.position.set(PICKUP.x, 0, PICKUP.z);
+markerB.position.set(game.drop.x, 0, game.drop.z);
+markerB.visible = false;
+
+// ---------- vehicle theft + side jobs (METHODS §23) ----------
+const drive = createDriving({
+  rig, life, cattle, hud, layout: LAYOUT,
+  onEvent(type, e) {
+    if (type === 'crash') { audio.sfx('crash'); shake = Math.min(0.35, 0.05 + e.speed * 0.025); }
+    if (type === 'crash' && e.speed > 6) { game.health -= Math.round(e.speed * 1.5); game.sinceHit = 0; }
+    if (type === 'horn') audio.horn(e.on, e.kind);
+    if (type === 'steal') audio.sfx(e.hadRiders ? 'fail' : 'buy');
+    // heat (METHODS §25.7): taking a vehicle from its riders is reported; ramming at speed adds a little
+    if (type === 'steal' && e.hadRiders) police.addHeat(1, '차를 빼앗긴 사람이 신고했어요');
+    if (type === 'crash' && e.speed > 6) police.addHeat(0.4);
+  },
+});
+const missions = createMissions({
+  world, life, cattle, drive, rig, hud, game, save,
+  ghost: createGhost(avatar ? await loadCharacter('player_m', () => {}) : null),
+  onEvent(type, J, info) {
+    if (type === 'start') audio.sfx('start');
+    if (type === 'step') audio.sfx('ping');
+    if (type === 'pet') { audio.sfx('pet'); heart(J.cow.root.position); }
+    if (type === 'finish') audio.sfx(info.result !== 'win' ? 'fail' : info.record ? 'record' : 'ping');
+  },
+  onChange(job) {        // a side job pauses the delivery: hide its rings, give the card back afterwards
+    if (job) { markerA.visible = markerB.visible = false; return; }
+    markerA.visible = game.state === 'pickup';
+    markerB.visible = game.state === 'deliver';
+    missionUI();
+  },
+});
+
+// ---------- pause menu + settings + autosave (METHODS §24.4–24.5) ----------
+function applySettings(st, changed) {
+  audio.setVolume(st.volume);
+  if (brightness !== st.bright) { brightness = st.bright; applyParams(); }
+  rig.sens = st.sens;
+  if (!changed || changed === 'quality') {
+    const q = st.quality;
+    renderer.setPixelRatio(q === 'high' ? Math.min(window.devicePixelRatio, 1.5) : q === 'mid' ? 1 : 0.75);
+    post.gtao.enabled = q !== 'low';
+    const n = q === 'high' ? 2048 : q === 'mid' ? 1536 : 1024;
+    for (const l of csm.lights) if (l.shadow.mapSize.x !== n) { l.shadow.mapSize.set(n, n); l.shadow.map?.dispose(); l.shadow.map = null; }
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    post.setSize(window.innerWidth, window.innerHeight);
+  }
+}
+applySettings(save.settings);
+const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT });
+life.onEvent = (type) => { if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2); };
+const keymap = createKeymap(save.settings, () => persist());
+const touch = createTouch(rig, new URLSearchParams(location.search).has('touch'));
+if (touch) gui.domElement.style.display = 'none';   // the look-tuning panel would cover the touch buttons
+const pause = createPause({
+  save, jobs: missions.jobs, keymap, actions: ACTIONS,
+  onSettings: (st, name) => { applySettings(st, name); persist(); },
+  onReset: () => { clearSave(); saveDisabled = true; location.reload(); },
+});
+let saveDisabled = false, lastSaved = '';
+function persist() {
+  if (saveDisabled) return;
+  save.money = game.money;
+  const json = JSON.stringify(save);
+  if (json !== lastSaved) { writeSave(save); lastSaved = json; }
+}
+setInterval(persist, 5000);
+window.addEventListener('beforeunload', persist);
+
+// ---------- E: buy chai (heals) / pet a cow (METHODS §24.8) ----------
+const CHAI = { x: PICKUP.x, z: PICKUP.z, price: 20, heal: 35 };
+const heartTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'); g.fillStyle = '#ff6f91'; g.font = '52px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('♥', 32, 36);
+  return new THREE.CanvasTexture(c);
+})();
+const hearts = [];
+function heart(pos) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartTex, transparent: true, depthWrite: false, fog: false }));
+  s.scale.setScalar(0.45); s.position.set(pos.x, 1.9, pos.z); s.userData.age = 0;
+  world.add(s); hearts.push(s);
+}
+function updateHearts(dt) {
+  for (let i = hearts.length - 1; i >= 0; i--) {
+    const s = hearts[i]; s.userData.age += dt;
+    s.position.y += dt * 0.6; s.material.opacity = 1 - s.userData.age / 1.6;
+    if (s.userData.age > 1.6) { world.remove(s); s.material.dispose(); hearts.splice(i, 1); }
+  }
+}
+const nearCow = () => {
+  const p = rig.player.position;
+  return cattle.cows.find((c) => !c.goal && Math.hypot(c.root.position.x - p.x, c.root.position.z - p.z) < 2.3) || null;
+};
+let interactCd = 0;
+function interactHint() {
+  if (rig.mode !== 'third' || drive.active) return null;
+  const p = rig.player.position;
+  if (Math.hypot(p.x - CHAI.x, p.z - CHAI.z) < 2.2) return `E: 차이 한 잔 ₹${CHAI.price} (체력 +${CHAI.heal})`;
+  if (nearCow()) return 'E: 소 쓰다듬기';
+  return null;
+}
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyE' || e.repeat || rig.mode !== 'third' || drive.active || pause.open || interactCd > 0) return;
+  const p = rig.player.position;
+  if (Math.hypot(p.x - CHAI.x, p.z - CHAI.z) < 2.2) {
+    interactCd = 0.6;
+    if (game.health >= 99) { hud.toast('지금은 괜찮아요 — 체력이 가득해요', 1.6); return; }
+    if (game.money < CHAI.price) { hud.toast('돈이 모자라요', 1.4); return; }
+    game.money -= CHAI.price; hud.setMoney(game.money);
+    game.health = Math.min(100, game.health + CHAI.heal);
+    audio.sfx('buy'); hud.toast('따끈한 차이 한 잔! 체력 회복', 1.8);
+    return;
+  }
+  const c = nearCow();
+  if (c) {
+    interactCd = 1.2;
+    cattle.calm(c, p.x, p.z, 5);
+    heart(c.root.position); audio.sfx('pet');
+    hud.toast('소가 조용히 눈을 감아요', 1.6);
+  }
+});
+
+function respawn() {
+  drive.exit(true);
+  police.reset();
+  rig.player.position.copy(START);
+  game.health = 100;
+}
+
+function updateGame(dt) {
+  const playing = rig.mode === 'third';
+  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · Shift 달리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'C 키: 캐릭터로 플레이 · 1–4 카메라 프리셋 · Esc 메뉴');
+  if (!playing) return;
+  const p = rig.player.position;
+  if (missions.active) {
+    // delivery is paused while a side job runs (missions.js owns the card)
+  } else if (game.state === 'pickup' && Math.hypot(p.x - PICKUP.x, p.z - PICKUP.z) < 1.4) {
+    game.state = 'deliver'; game.timer = 75;
+    markerA.visible = false; markerB.visible = true;
+    hud.toast('소포 수령! 75초 안에 배달하세요');
+    missionUI();
+  } else if (game.state === 'deliver') {
+    game.timer -= dt;
+    hud.setTimer(`남은 시간 ${Math.max(0, game.timer).toFixed(1)}초`);
+    if (Math.hypot(p.x - game.drop.x, p.z - game.drop.z) < 1.4) {
+      game.state = 'done'; game.money += 500; hud.setMoney(game.money);
+      hud.toast('배달 완료!  +₹500'); hud.setTimer('');
+      markerB.visible = false; missionUI();
+      setTimeout(() => {
+        game.dropIdx = (game.dropIdx + 1) % DROPS.length; game.drop = DROPS[game.dropIdx];
+        markerB.position.set(game.drop.x, 0, game.drop.z);
+        game.state = 'pickup'; markerA.visible = true; missionUI();
+      }, 3500);
+    } else if (game.timer <= 0) {
+      game.state = 'pickup'; hud.toast('시간 초과… 다시 받아오세요'); hud.setTimer('');
+      markerA.visible = true; markerB.visible = false; missionUI();
+    }
+  }
+  // traffic collisions
+  game.hitCd -= dt; game.sinceHit += dt;
+  for (const v of life.vehicles) {
+    if (drive.active || v.driven || v.parked) continue;   // in a vehicle: drive.js handles crashes
+    const r = v.kind === 'auto' ? 1.35 : 1.0;
+    if (game.hitCd <= 0 && Math.abs(v.x - p.x) < r * 0.8 && Math.abs(v.z - p.z) < r * 1.4) {
+      game.health -= 22; game.hitCd = 1.2; game.sinceHit = 0;
+      p.x += (p.x > v.x ? 1 : -1) * 1.2;
+      hud.hit(); hud.toast('조심! 차에 치였습니다', 1.5);
+    }
+  }
+  if (game.sinceHit > 4) game.health = Math.min(100, game.health + dt * 3);
+  if (game.health <= 0) {
+    game.money = Math.max(0, game.money - 100); hud.setMoney(game.money);
+    hud.toast('병원 치료비 −₹100'); respawn();
+  }
+  hud.setHealth(game.health);
+}
+
+// ---------- loop ----------
+train.position.z = -75;
+const timer = new THREE.Timer();
+const tmp = new THREE.Vector3(), fwd = new THREE.Vector3(), sunScreen = new THREE.Vector3(), origin = new THREE.Vector3();
+let walkPhase = 0;
+
+function updateGodRays() {
+  camera.getWorldPosition(tmp);
+  camera.getWorldDirection(fwd);
+  sunScreen.copy(tmp).addScaledVector(atmo.sun.dir, 1000).project(camera);
+  const facing = THREE.MathUtils.smoothstep(fwd.dot(atmo.sun.dir), 0.0, 0.4);
+  const edge = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(sunScreen.x), Math.abs(sunScreen.y)), 1.0, 1.8);
+  const u = post.godrays.uniforms;
+  u.uSun.value.set(sunScreen.x * 0.5 + 0.5, sunScreen.y * 0.5 + 0.5);
+  u.uVisible.value = facing * edge;
+  u.uAspect.value = camera.aspect;
+}
+
+let lastMoney = game.money;
+const RADIO = { x: -5.0, z: 29.5 };          // a small radio at the chai corner
+const _qInv = new THREE.Quaternion();
+const baseFov = camera.fov;
+
+function frame() {
+  timer.update();
+  rig.pollPad(Math.min(timer.getDelta(), 0.1));
+  if (pause.open) {                       // frozen: keep showing the last frame under the menu
+    audio.engine(null); audio.horn(false);
+    post.composer.render(0);
+    requestAnimationFrame(frame);
+    return;
+  }
+  const dt = Math.min(timer.getDelta(), 0.1);
+  const t = timer.getElapsed();
+  drive.update(dt);
+  rig.update(dt);
+  // speed FOV + crash shake (METHODS §24.3): only the chase/follow cameras, whose position is rebuilt each frame
+  const fovWant = baseFov + (drive.active ? 10 * Math.min(1, drive.speed / 16) : rig.moveSpeed > 3 ? 3 : 0);
+  if (Math.abs(camera.fov - fovWant) > 0.01) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
+  if (shake > 0 && rig.mode === 'third') {
+    camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake;
+    shake = Math.max(0, shake - dt * 0.8);
+  }
+  if (avatar) {
+    if (drive.active) { avatar.play('ride', 0.2); avatar.actions.ride.timeScale = 1; avatar.mixer.update(dt); }
+    else if (rig.player.visible) avatar.update(dt, rig.moveSpeed);
+  }
+  else {
+    walkPhase += dt * rig.moveSpeed * 3.4;
+    playerVisual.set(0, origin, 0, 1, walkPhase, rig.moveSpeed > 0 ? Math.min(1, rig.moveSpeed / 2.2) : 0, 0);
+    playerVisual.flush();
+  }
+  if (params.trainRunning) {
+    train.position.z -= params.trainSpeed * dt;
+    if (train.position.z + train.userData.length < LAYOUT.zMin - 200) train.position.z = LAYOUT.zMax + 120;
+  }
+  life.update(dt, t, rig.mode === 'third' && !drive.active ? rig.player.position : null, rig.mode === 'third' ? rig.player.position : camera.position);
+  police.update(dt);
+  cattle.update(dt);
+  leafUniforms.uTime.value = t;
+  for (const m of [markerA, markerB]) { m.userData.ring.rotation.y = t; m.scale.setScalar(1 + Math.sin(t * 3) * 0.04); }
+  csm.lightDirection.copy(sunDir).negate();
+  csm.update();
+  camera.getWorldPosition(sky.position);
+  dust.material.uniforms.uTime.value = t;
+  dust.material.uniforms.uCam.value.copy(sky.position);
+  dust.material.uniforms.uPixel.value = renderer.getPixelRatio() * window.innerHeight / 800;
+  updateGodRays();
+  updateGame(dt);
+  missions.update(dt, t);
+  updateHearts(dt);
+  interactCd -= dt;
+  // audio (METHODS §24.1)
+  {
+    // listener = camera (street space); sources: nearest 3 AI vehicles, train, stall radio (METHODS §25.1)
+    camera.getWorldDirection(fwd);
+    fwd.applyQuaternion(_qInv.copy(world.quaternion).invert());
+    audio.listener(camera.position, fwd);
+    audio.engine(drive.kind, drive.speed, drive.throttle);
+    const lp = rig.mode === 'third' ? rig.player.position : camera.position;
+    const near = life.vehicles.filter((o) => !o.parked && (!o.driven || o.police) && o !== drive.vehicle)
+      .map((o) => ({ x: o.x, z: o.z, kind: o.kind, speed: o.police ? Math.abs(o.fwd) : o.cur ?? o.speed, d: Math.hypot(o.x - lp.x, o.z - lp.z) }))
+      .filter((o) => o.d < 40 && o.speed > 0.3).sort((a, b) => a.d - b.d).slice(0, 3);
+    audio.traffic(near);
+    audio.ambient(dt, lp, RADIO);
+    const tz = train.position.z, tl = train.userData.length, cz = THREE.MathUtils.clamp(lp.z, tz, tz + tl);
+    audio.train(params.trainRunning ? { x: LAYOUT.railX, z: cz } : null, Math.hypot(LAYOUT.railX - lp.x, cz - lp.z), tz > lp.z);
+  }
+  // money popups + coin sound
+  if (game.money !== lastMoney) { const d = game.money - lastMoney; hud.moneyPop(d); if (d > 0) audio.sfx('coin'); lastMoney = game.money; }
+  // speedometer, objective arrow + minimap route
+  hud.setSpeed(drive.active ? drive.speed * 3.6 : null, drive.speed / drive.max);
+  const obj = missions.objective() || (markerA.visible ? { x: PICKUP.x, z: PICKUP.z, color: '#f2a23a' } : markerB.visible ? { x: game.drop.x, z: game.drop.z, color: '#4fc3f7' } : null);
+  if (obj && rig.mode === 'third') {
+    const p = rig.player.position, cy = rig.camYaw, dx = obj.x - p.x, dz = obj.z - p.z;
+    const ahead = -dx * Math.sin(cy) - dz * Math.cos(cy), right = dx * Math.cos(cy) - dz * Math.sin(cy);
+    hud.setNav(Math.atan2(right, ahead), Math.hypot(dx, dz), obj.color);
+  } else hud.setNav(null);
+  hud.update(dt);
+  const pv = rig.mode === 'third' ? rig.player.position : camera.position;
+  hud.drawMap({
+    player: pv, yaw: rig.mode === 'third' ? rig.camYaw : rig.yaw, layout: LAYOUT,
+    markers: [markerA.visible && { x: PICKUP.x, z: PICKUP.z, color: '#f2a23a' }, markerB.visible && { x: game.drop.x, z: game.drop.z, color: '#4fc3f7' }, ...missions.mapMarkers()].filter(Boolean),
+    vehicles: life.vehicles, trainZ: train.position.z, trainLen: train.userData.length,
+    route: rig.mode === 'third' ? obj : null, near: drive.nearest(),
+  });
+  post.grade.uniforms.uTime.value = t;
+  post.composer.render(dt);
+  requestAnimationFrame(frame);
+}
+document.getElementById('loading').remove();
+document.getElementById('help').innerHTML = '드래그: 시점 · WASD: 이동 · Q/E: 아래/위 · Shift: 빠르게<br />1–4: 카메라 · C: 캐릭터 플레이 · H: 튜닝 · P: 기차 정지 · U: HUD 숨김<br />F 차량 · G 경적 · E 상호작용 · R 재도전 · Esc 메뉴 · 게임패드 지원';
+frame();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  post.setSize(window.innerWidth, window.innerHeight);
+  csm.updateFrustums();
+});
+
+// Debug/automation handle (used for look-dev from the agent's browser session)
+window.app = { avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch };

@@ -1,0 +1,29 @@
+{
+  "name": "india-hero-scene",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5188 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview",
+    "assets:fetch": "python -I tools/ph_models.py assets_src/ph_raw",
+    "assets:build": "node tools/build_assets.mjs assets_src/tex public/tex assets_src/ph_clean public/models",
+    "chars:build": "bash tools/build_all_chars.sh",
+    "chars:compress": "node tools/build_chars.mjs assets_src/chars public/chars 1024",
+    "vehicles:build": "\"D:/Program Files/Blender Foundation/Blender 5.1/blender.exe\" -b --factory-startup -P tools/bl_vehicles.py -- assets_src/vehicles",
+    "vehicles:compress": "node tools/build_vehicles.mjs assets_src/vehicles public/vehicles"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "vite": "^8.4.1"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "ktx2-encoder": "^0.6.0",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6"
+  }
+}

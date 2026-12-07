@@ -1,0 +1,70 @@
+{
+ "texsize": 512,
+ "eyes": "low-poly.mhclo",
+ "eye_color": "brown",
+ "anims": [
+  "idle",
+  "walk",
+  "sit",
+  "ride",
+  "chat"
+ ],
+ "atlas": {
+  "desat": {
+   "upper": 0.95,
+   "lower": 0.0
+  }
+ },
+ "name": "crowd_m3",
+ "out": "assets_src/chars/crowd_m3.glb",
+ "phenotype": {
+  "gender": 1,
+  "age": 0.3,
+  "muscle": 0.55,
+  "weight": 0.35,
+  "height": 0.55,
+  "race": {
+   "asian": 0.25,
+   "caucasian": 0.45,
+   "african": 0.3
+  }
+ },
+ "proxy": "male1591.proxy",
+ "clothes": [
+  "male_casualsuit01.mhclo",
+  "shoes06.mhclo"
+ ],
+ "hair": "short01.mhclo",
+ "skin": {
+  "a": "young_asian_male",
+  "b": "young_african_male",
+  "mix": 0.55,
+  "mul": [
+   1,
+   0.92,
+   0.84
+  ]
+ },
+ "tints": {
+  "short01": {
+   "rgb": [
+    0.05,
+    0.04,
+    0.035
+   ],
+   "gamma": 1.2
+  }
+ },
+ "preview": [
+  [
+   "walk",
+   0.25,
+   "side"
+  ],
+  [
+   "idle",
+   0.0,
+   "front"
+  ]
+ ]
+}
