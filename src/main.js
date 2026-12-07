@@ -119,6 +119,7 @@ const obstacles = [{ x: 1.0, z: 30 }, { x: -3.0, z: 8 }, { x: 2.6, z: -20 }, { x
 const crowd = await loadCrowd({ crowd_m1: 60, crowd_m2: 52, crowd_m3: 50, crowd_f1: 30, crowd_f2: 25, crowd_f3: 45, crowd_f4: 45 }, setupMaterial, { crowd_m2: ['idle', 'walk', 'run'] });   // the constable's right fist round his lathi (§42)
 const life = createLife(world, LAYOUT, obstacles, crowd, parked);
 const cattle = await createCattle(world, cowSpots, obstacles, setupMaterial);
+life.cows = cattle.cows;   // walkers step round cows (§53)
 // player: MPFB skinned character (falls back to the instanced capsule person if the GLB is missing)
 let avatar = null, playerVisual = null;
 try { avatar = new Avatar(await loadCharacter('player_m', setupMaterial)); }
@@ -134,6 +135,13 @@ rig.solids = solids;   // shop / kiosk / prop footprints the player can't walk t
       if (!v.parked || v.driven || !PARKED_HALF[v.kind]) continue;
       const [hw, hl] = PARKED_HALF[v.kind];
       dyn.push({ px: v.x, pz: v.z, c: Math.cos(v.yaw), s: Math.sin(v.yaw), x0: -hw, x1: hw, z0: -hl, z1: hl });
+    }
+    // cows (§53): you used to walk straight through them. Three circles along the body (chest, belly, rump,
+    // r 0.36 m at ±0.55 m along its heading) follow a wandering or mission-led cow, so you slip round its flank
+    // instead of snagging on a box corner.
+    for (const c of cattle.cows) {
+      const p = c.root.position, hx = Math.sin(c.root.rotation.y), hz = Math.cos(c.root.rotation.y), s = c.root.scale.x;
+      for (const k of [-0.55, 0, 0.55]) dyn.push({ px: p.x + hx * k * s, pz: p.z + hz * k * s, r: 0.36 * s });
     }
     return dyn;
   };

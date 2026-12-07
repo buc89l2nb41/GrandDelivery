@@ -125,7 +125,7 @@ export function createFleet(world, capacity) {
     };
   }
   const M = new THREE.Matrix4(), W = new THREE.Matrix4(), S = new THREE.Matrix4(), q = new THREE.Quaternion();
-  const _y = new THREE.Vector3(0, 1, 0), _z = new THREE.Vector3(0, 0, 1), qr = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
+  const _y = new THREE.Vector3(0, 1, 0), _z = new THREE.Vector3(0, 0, 1), _x = new THREE.Vector3(1, 0, 0), qr = new THREE.Quaternion(), R = new THREE.Matrix4(), ONE = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
   return {
     radius: (k) => groups[k].T.radius,
     /** reserve one vehicle; colours {paint, canopy} (hex) */
@@ -138,16 +138,21 @@ export function createFleet(world, capacity) {
       });
       return { kind, i };
     },
-    /** place vehicle h at pos with heading yaw; spin = accumulated wheel angle (rad) */
-    set(h, pos, yaw, spin, lean = 0) {
+    /** place vehicle h at pos with heading yaw; spin = accumulated wheel angle (rad); lean = roll about its
+     *  forward axis; steer = front-wheel angle (rad, + = towards +x, the vehicle's left); pitch = nose down (+) /
+     *  up (−) about its lateral axis, from braking / accelerating (§53) */
+    set(h, pos, yaw, spin, lean = 0, steer = 0, pitch = 0) {
       const G = groups[h.kind];
       q.setFromAxisAngle(_y, yaw);
       if (lean) q.multiply(qr.setFromAxisAngle(_z, lean));   // roll about the vehicle's own forward axis
+      if (pitch) q.multiply(qr.setFromAxisAngle(_x, pitch));
       M.compose(pos, q, ONE);
       for (const im of G.body) im.setMatrixAt(h.i, M);
       S.makeRotationX(spin);
       G.T.wheels.forEach((w, j) => {
-        W.makeTranslation(w.pos.x, w.pos.y, w.pos.z).multiply(S).premultiply(M);
+        W.makeTranslation(w.pos.x, w.pos.y, w.pos.z);
+        if (steer && /^wheel_F/.test(w.name)) W.multiply(R.makeRotationY(steer));   // steer first, then roll
+        W.multiply(S).premultiply(M);
         for (const im of G.wheels) im.setMatrixAt(h.i * G.T.wheels.length + j, W);
       });
     },

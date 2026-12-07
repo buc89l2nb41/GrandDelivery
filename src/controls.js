@@ -2,6 +2,7 @@
 // Coordinates are in "street space" (camera and player are children of the world group).
 import * as THREE from 'three';
 import { emitKey } from './keys.js';
+const _cv = new THREE.Vector3();
 
 export const PRESETS = {
   1: { pos: [-2.2, 1.65, 44], yaw: -0.2, pitch: 0.04 },   // hero: street level, train to the right
@@ -262,8 +263,14 @@ export class CameraRig {
         this.camYaw += d * Math.min(1, dt * 2.5);
         this.camPitch += (-0.16 - this.camPitch) * Math.min(1, dt * 2);
       }
-      const dist = this.firstPerson ? 0.01 : (v.kind === 'auto' ? 6.2 : 5.0) * this.vc;
-      const pivot = new THREE.Vector3(v.x, this.firstPerson ? 1.45 : 1.7, v.z);
+      // the chase pivot trails the vehicle (eased, ~0.12 s behind) and the boom stretches with speed, so pulling
+      // away, braking and swerving read as the vehicle moving under the camera, not the camera glued to it (§53)
+      const sp = Math.abs(v.fwd || 0);
+      const dist = this.firstPerson ? 0.01 : ((v.kind === 'auto' ? 6.2 : 5.0) + Math.min(1.6, sp * 0.12)) * this.vc;
+      if (!this.chase || this.chase.distanceTo(_cv.set(v.x, 0, v.z)) > 6) this.chase = new THREE.Vector3(v.x, 0, v.z);
+      const kc = this.firstPerson ? 1 : Math.min(1, dt * 8);
+      this.chase.x += (v.x - this.chase.x) * kc; this.chase.z += (v.z - this.chase.z) * kc;
+      const pivot = new THREE.Vector3(this.chase.x, this.firstPerson ? 1.45 : 1.7, this.chase.z);
       const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch));
       this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, dist, dt));
       this.camera.position.y = Math.max(0.5, this.camera.position.y);

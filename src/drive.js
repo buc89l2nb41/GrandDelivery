@@ -20,7 +20,7 @@ const _up = new THREE.Vector3(0, 1, 0), _fw = new THREE.Vector3(0, 0, 1);
 export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => {} }) {
   let v = null;            // the vehicle being driven
   let last = null;         // the one most recently left (retry brings it back, METHODS §25.3)
-  let steer = 0, bumpCd = 0, throttle = 0, horn = false, lean = 0;
+  let steer = 0, bumpCd = 0, throttle = 0, horn = false, lean = 0, accS = 0, shakeT = 0;
   const seat = new THREE.Vector3();
 
   const nearest = () => {
@@ -89,10 +89,18 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     else if (a.f < 0) v.fwd -= (v.fwd > 0 ? S.brake : S.accel * 0.6) * dt;
     else v.fwd -= Math.sign(v.fwd) * Math.min(Math.abs(v.fwd), (1.2 + 0.04 * v.fwd * v.fwd) * dt);
     v.fwd = THREE.MathUtils.clamp(v.fwd, -S.rev, S.max);
+    // body language (§53): nose dips under braking and lifts pulling away (pitch from the smoothed acceleration),
+    // a faint road shake that grows with speed, front wheels turned by the steering angle (fleet.set)
+    const acc = (v.fwd - (v._f0 ?? v.fwd)) / Math.max(dt, 1e-3); v._f0 = v.fwd;
+    accS += (acc - accS) * Math.min(1, dt * 6);
+    shakeT += dt * (6 + Math.abs(v.fwd) * 1.3);
+    const rough = 0.004 * Math.min(1, Math.abs(v.fwd) / 6) * (v.kind === 'auto' ? 1 : 0.6);
+    v.pitchV = THREE.MathUtils.clamp(-accS * 0.012 * Math.sign(v.fwd || 1), -0.04, 0.06) + rough * Math.sin(shakeT) * Math.sin(shakeT * 0.37);
     // lateral: D = right = yaw decreases (model faces +z, so +yaw turns towards +x = the driver's left)
     const maxSteer = S.steer * (1 - 0.55 * Math.min(1, Math.abs(v.fwd) / S.max));
     steer += (-a.r * maxSteer - steer) * Math.min(1, dt * 6);
     const yawRate = v.fwd * Math.tan(steer) / S.wheelbase;
+    v.steerV = steer;
     v.yaw += yawRate * dt;
     // lean (METHODS §24.2): a bike leans into the turn by atan(v·ω/g), capped at 0.42 rad; the auto's body
     // rolls slightly *out* of the turn. Positive yawRate turns left (+x), and a roll of -θ about the

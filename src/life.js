@@ -190,6 +190,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       ghat: { x, z, yaw, clip } });
   }
   let ground = () => 0;
+  let cows = [];                                       // cattle.cows, set by main.js (§53)
   const TAU = Math.PI * 2;
 
   // ---- traffic ----
@@ -649,6 +650,20 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       }
       if (!w.standing) {
         w.pos.z = wrap(w.pos.z + w.dir * w.speed * dt);
+        // cows (§53): a cow standing in the footpath lane used to be walked straight through. Step sideways round
+        // one that is 0–2.2 m ahead and within 1 m of the line, hard push-out under 0.75 m, and drift back to the
+        // lane line (w.laneX, remembered on the first sidestep) once past.
+        let dodge = false;
+        for (const c of cows) {
+          const p = c.root.position, dx = w.pos.x - p.x, ahead = (p.z - w.pos.z) * w.dir;
+          if (ahead > -0.6 && ahead < 2.2 && Math.abs(dx) < 1.0) {
+            if (w.laneX === undefined) w.laneX = w.pos.x;
+            w.pos.x += (dx >= 0 ? 1 : -1) * dt * 1.6; dodge = true;
+          }
+          const d = Math.hypot(dx, p.z - w.pos.z);
+          if (d < 0.75 && d > 1e-4) { w.pos.x = p.x + (dx / d) * 0.75; w.pos.z = p.z - ((p.z - w.pos.z) / d) * 0.75; }
+        }
+        if (!dodge && w.laneX !== undefined) { w.pos.x += THREE.MathUtils.clamp(w.laneX - w.pos.x, -dt * 0.6, dt * 0.6); if (Math.abs(w.laneX - w.pos.x) < 0.01) w.laneX = undefined; }
         w.phase += (dt * w.speed) / (1.35 * w.scale);          // walk clip covers 1.35 m per cycle
         w.yaw = w.dir > 0 ? 0 : Math.PI;
       } else {
@@ -675,7 +690,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         for (const o of blockers) {
           if (o === v) continue;
           const ahead = (o.z - v.z) * v.dir;
-          if (ahead <= -0.5 || ahead >= 9) continue;
+          if (ahead <= -0.5 || ahead >= 14) continue;   // 14 m (was 9): a steered vehicle needs room to change lane (§53)
           const ro = o.kind ? (o.kind === 'auto' ? 1.15 : 0.8) : o.r ?? 0.9, clear = rv + ro + 0.25;
           if (Math.abs(o.x - v.x) >= clear) continue;
           // a parked vehicle is listed twice (its obstacle spot and the vehicle): same place, keep the wider one
@@ -688,6 +703,8 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
           if (Math.abs(tx) > 3.4) { v.avoid.side *= -1; tx = o.x + v.avoid.side * clear; }
           if (Math.abs(tx) > 3.4) want = 0;                                       // no room either side: wait
           else target = tx;
+          // still well off the passing line and close: ease off so the turn-in fits before the obstacle (§53)
+          if (Math.abs(target - v.x) > 0.4 && nearest.ahead < 7) want = Math.min(want, 1.2 + nearest.ahead * 0.45);
         } else v.avoid = null;
         // traffic ahead in the same direction: keep a gap instead of driving into it (they used to stack up)
         for (const o of vehicles) {
@@ -697,9 +714,20 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
           else if (ahead > 0 && ahead < 7) want = Math.min(want, o.cur ?? o.speed);
         }
         target = THREE.MathUtils.clamp(target, -3.4, 3.4);
-        v.cur = (v.cur ?? v.speed) + (want - (v.cur ?? v.speed)) * Math.min(1, dt * 2.5);
-        v.x += (target - v.x) * Math.min(1, dt * 1.5);
-        v.z = wrap(v.z + v.dir * v.cur * dt);
+        const cur0 = v.cur ?? v.speed;
+        v.cur = cur0 + (want - cur0) * Math.min(1, dt * 2.5);
+        // steering (§53): the vehicle used to slide sideways toward the target lane (x eased straight to it) with its
+        // nose turned a token 0.08 rad per metre, so it crabbed round obstacles like a cursor. Now it drives: aim at
+        // the target lane a look-ahead in front (pure pursuit, ≥ 3.2 m or 1.4 s), turn the heading toward that at a
+        // rate that needs speed (a stopped vehicle can't turn on the spot), and move only along the heading.
+        const look = Math.max(3.2, v.cur * 1.4);
+        const hDes = THREE.MathUtils.clamp(Math.atan2(target - v.x, look), -0.5, 0.5) * v.dir;
+        const h0 = v.head || 0;
+        v.head = h0 + (hDes - h0) * Math.min(1, dt * 3.5 * Math.min(1, v.cur / 2));
+        const yaw = (v.dir > 0 ? 0 : Math.PI) + v.head;
+        v.x += Math.sin(yaw) * v.cur * dt;
+        v.z = wrap(v.z + Math.cos(yaw) * v.cur * dt);
+        if (Math.abs(v.x) > 3.4) { v.x = Math.sign(v.x) * 3.4; v.head *= 0.8; }
         // never drive *through* a cow or a parked/driven vehicle (METHODS §25.6): circles, push out, slow down.
         // The lane-shift above only looks ahead, so a cow stepping in from the side used to end up inside an auto.
         for (const o of obstacles) {
@@ -711,14 +739,24 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
           const dx = v.x - o.x, dz = v.z - o.z, d = Math.hypot(dx, dz), min = rv + (o.kind === 'auto' ? 1.15 : 0.8);
           if (d < min && d > 1e-4) { v.x += (dx / d) * (min - d); v.z += (dz / d) * (min - d); v.cur *= 0.5; }
         }
-        const yaw = v.dir > 0 ? 0 : Math.PI;
         v.g.position.set(v.x, 0, v.z);
-        v.g.rotation.y = yaw + (target - v.x) * 0.08 * v.dir;
+        v.g.rotation.y = yaw;
         roll = v.cur;
+        // what the body shows: front wheels at the bicycle-model angle for this turn rate (δ = atan(ω·L / v)),
+        // a nose dip when braking / squat when pulling away, bikes leaning into the turn, autos rolling out a little
+        const w = (v.head - h0) / Math.max(dt, 1e-3), L = v.kind === 'auto' ? 1.9 : 1.3;
+        const acc = (v.cur - cur0) / Math.max(dt, 1e-3);
+        const k = Math.min(1, dt * 8);
+        v.steerV = (v.steerV || 0) + (THREE.MathUtils.clamp(Math.atan((w * L) / Math.max(1, v.cur)), -0.5, 0.5) - (v.steerV || 0)) * k;
+        v.pitchV = (v.pitchV || 0) + (THREE.MathUtils.clamp(-acc * 0.012, -0.035, 0.05) - (v.pitchV || 0)) * Math.min(1, dt * 5);
+        const side = Math.atan((v.cur * w) / 9.8);
+        v.leanV = (v.leanV || 0) + ((v.kind === 'bike' ? -THREE.MathUtils.clamp(side, -0.35, 0.35) : THREE.MathUtils.clamp(side, -0.4, 0.4) * 0.15) - (v.leanV || 0)) * Math.min(1, dt * 5);
       }
       if (v.h) {
         v.spin = (v.spin + (roll * dt) / fleet.radius(v.kind)) % (Math.PI * 2); // rolling: angle = distance / r
-        fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.driven ? v.lean || 0 : 0);
+        if (v.driven) fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.lean || 0, v.steerV || 0, v.pitchV || 0);
+        else if (v.parked) fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin);
+        else fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.leanV, v.steerV, v.pitchV);
       }
       for (const r of v.riders) {
         tmp.set(r.seat[0], r.seat[1], r.seat[2]).applyAxisAngle(_up, v.g.rotation.y).add(v.g.position);
@@ -730,7 +768,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     if (fleet) fleet.flush();
     for (const V of Object.values(crowd)) V.flush();
   }
-  return { update, vehicles, walkers, crowd, crowdMaterial: mat, set ground(f) { ground = f; }, steal, alarm, knock, hurt, scare, hooks, borrowPassenger, board, release, setThreat, abandon, addPolice,
+  return { update, vehicles, walkers, crowd, crowdMaterial: mat, set ground(f) { ground = f; }, set cows(c) { cows = c; }, steal, alarm, knock, hurt, scare, hooks, borrowPassenger, board, release, setThreat, abandon, addPolice,
     set onEvent(f) { onEvent = f; } };
 }
 
