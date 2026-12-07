@@ -351,7 +351,81 @@ def pose_graze(p, t):
     ears(D, t, D["head"])
     return D, Vector()
 
+# ---- knocked down by a vehicle (METHODS §56): fall<s> (1.0 s, once), down<s> (3.0 s loop), getup<s> (2.4 s, once),
+# for s = L (lands on its left flank, +x) and R. Built from a few body parameters keyed over the clip and eased:
+#   roll   degrees about the body's long axis (Y) — 90 = flat on its side; the top goes to the side that lands
+#   pitch  nose down (+) / up, degrees about X
+#   ox, oz root offset: sideways (towards the landing side, m) and up/down (m). The rotation pivots at the root
+#          (on the ground under the belly), so on its side the barrel (belly 0.98 m up, ~0.38 m half-width) is
+#          lifted back to rest ON the ground: ox -0.43, oz +0.38 at roll 90.
+#   front  (swing, flex) of both front legs, hind (swing, flex) of both hind legs — same leg() as the gaits
+#   neck   (pitch, side): side bends the neck towards the landing side (head resting on the ground)
+# Cattle get up hindquarters first, kneeling on the front knees (carpi), then push up in front: getup follows that.
+def ease(u): return u * u * (3 - 2 * u)
+def keyed1(u, keys):
+    """non-looping eased interpolation of tuples: keys = [(t, (v...)), ...], t ascending in [0,1]"""
+    if u <= keys[0][0]: return keys[0][1]
+    for (t0, a), (t1, b) in zip(keys, keys[1:]):
+        if u <= t1:
+            k = ease((u - t0) / (t1 - t0))
+            return tuple(x + (y - x) * k for x, y in zip(a, b))
+    return keys[-1][1]
+# fFa = forearm swing (elbow→knee), apart from the upper arm, so the front legs can fold UNDER the chest when
+# lying sternal (upper arm back, forearm forward, cannon tucked back) instead of sticking out in front.
+#            roll pitch  ox     oz     fSw fFl  hSw hFl  nP   nS   fFa
+STAND   =   (0,   0,    0,     0,     0,  0,   0,  0,   -4,  0,   0)
+BUCKLE  =   (12,  14,   0.0,  -0.18,  14, 95,  -4, 18,  10,  -6,  14)
+TIP     =   (55,  6,   -0.15,  0.05,  28, 40,  12, 30,  18,  -12, 28)
+FLAT    =   (90,  0,   -0.43,  0.38,  10, 30,  -6, 26,  -6,  16,  10)
+STERNAL =   (0,   -4,   0,    -0.56, -35, 170, 62, 150, 6,   0,   80)
+KNEEL   =   (0,   18,   0,    -0.30,  5,  150, -8, 30,  14,  0,   0)
+def pose_down_param(D, v, s, t, kick=0.0):
+    roll, pitch, ox, oz, fsw, ffl, hsw, hfl, nP, nS, ffa = v
+    sg = 1 if s == "L" else -1
+    B = ry(sg * roll) @ rx(-pitch)
+    D["root"] = B
+    D["spine0"] = B; D["spine1"] = B @ rx(0.8 * math.sin(t * 2.6))
+    for side in ("L", "R"):
+        k = kick * math.sin(t * 7 + (0 if side == "L" else 1.7))
+        D[f"fl1{side}"] = B @ rx(fsw + 6 * k)
+        D[f"fl2{side}"] = B @ rx(ffa + 6 * k)
+        D[f"fl3{side}"] = D[f"fl4{side}"] = B @ rx(ffa + 6 * k - ffl - 14 * k)
+        leg(D, "hl", side, hsw - 6 * k, hfl + 12 * k, 0, base=B)
+    D["neck"] = D["spine1"] @ rx(nP) @ rz(sg * nS)
+    D["neck2"] = D["neck"] @ rx(nP * 0.3) @ rz(sg * nS * 0.4)
+    D["head"] = D["neck2"]
+    D["hump"] = D["spine1"]; D["dewlap"] = D["neck"]
+    D["tail1"] = B @ rz(10 * math.sin(t * 2.1)) @ rx(-8); D["tail2"] = D["tail1"] @ rx(-5); D["tail3"] = D["tail2"]
+    ears(D, t, D["head"])
+    return D, Vector((sg * ox, 0, oz))
+def pose_fall(s):
+    def fn(p, t):
+        v = keyed1(p, [(0.0, STAND), (0.22, BUCKLE), (0.6, TIP), (0.8, FLAT), (1.0, FLAT)])
+        v = list(v)
+        if p > 0.8: v[0] += 5 * math.exp(-(p - 0.8) * 30) * math.sin((p - 0.8) * 60)   # thud and a rock on landing
+        flail = math.sin(math.pi * min(1, max(0, (p - 0.2) / 0.6)))
+        return pose_down_param({}, v, s, t, kick=0.8 * flail)
+    return fn
+def pose_down(s):
+    def fn(p, t):
+        v = list(FLAT)
+        lift = bump(p, 0.55, 0.09)                      # tries to lift its head once a loop
+        v[9] = FLAT[9] - 34 * lift; v[8] = FLAT[8] + 12 * lift
+        v[3] = FLAT[3] + 0.012 * math.sin(2 * math.pi * p * 3)     # heavy breathing
+        return pose_down_param({}, v, s, t, kick=0.25 * bump(p, 0.2, 0.06))
+    return fn
+def pose_getup(s):
+    def fn(p, t):
+        v = keyed1(p, [(0.0, FLAT), (0.32, STERNAL), (0.42, STERNAL), (0.7, KNEEL), (0.78, KNEEL), (1.0, STAND)])
+        return pose_down_param({}, v, s, t)
+    return fn
+
 CLIPS = {"idle": (8.0, pose_idle), "walk": (1.3, pose_walk), "graze": (6.0, pose_graze)}
+for s in ("L", "R"):
+    CLIPS["fall" + s] = (1.0, pose_fall(s))
+    CLIPS["down" + s] = (3.0, pose_down(s))
+    CLIPS["getup" + s] = (2.4, pose_getup(s))
+ONCE = {"fallL", "fallR", "getupL", "getupR"}   # one-shots: the last frame is the end pose, not the first again
 arm.animation_data_create()
 FPS = 30
 for name, (secs, fn) in CLIPS.items():
@@ -359,7 +433,7 @@ for name, (secs, fn) in CLIPS.items():
     act = bpy.data.actions.new(name); act.use_fake_user = True
     arm.animation_data.action = act
     for f in range(n + 1):
-        p = (f % n) / n
+        p = f / n if name in ONCE else (f % n) / n
         D, off = fn(p, p * secs)
         apply(D, off)
         for b in order:
@@ -378,8 +452,12 @@ if PREVIEW:
     sc.render.resolution_x, sc.render.resolution_y = 560, 400
     cd = bpy.data.cameras.new("c"); cd.type = "ORTHO"; cd.ortho_scale = 3.0
     cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam
-    for clip, ph, loc in (("idle", 0.2, (4, -0.2, 0.8)), ("walk", 0.0, (4, -0.2, 0.8)), ("walk", 0.5, (4, -0.2, 0.8)),
-                          ("graze", 0.3, (4, -0.2, 0.8)), ("idle", 0.0, (2.6, -2.8, 1.5))):
+    shots = [("idle", 0.2, (4, -0.2, 0.8)), ("walk", 0.0, (4, -0.2, 0.8)), ("walk", 0.5, (4, -0.2, 0.8)),
+             ("graze", 0.3, (4, -0.2, 0.8)), ("idle", 0.0, (2.6, -2.8, 1.5))]
+    if os.environ.get("COW_FALL_SHOTS"):   # §56: the knock-down clips, from the front-left
+        shots = [(c, ph, (2.6, -2.8, 1.5)) for c, ph in (("fallL", 0.22), ("fallL", 0.6), ("fallL", 1.0), ("downL", 0.55),
+                 ("getupL", 0.37), ("getupL", 0.74), ("getupL", 1.0))] + [(c, ph, (4, -0.2, 0.8)) for c, ph in (("fallL", 0.22), ("getupL", 0.37), ("getupL", 0.74))]
+    for clip, ph, loc in shots:
         arm.animation_data.action = bpy.data.actions[clip]
         sc.frame_set(int(ph * bpy.data.actions[clip].frame_range[1]))
         cam.location = loc

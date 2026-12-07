@@ -65,49 +65,41 @@ export async function createCattle(world, spots, obstacles, setupMaterial) {
   }
 
   /**
-   * Hit by a vehicle (METHODS §54): (ux, uz) = the way it is thrown (from the vehicle to the cow), speed in m/s.
-   * The cow slides 0.6–2.2 m that way while toppling onto its side — a roll of 1.45 rad about its own forward axis
-   * (root.rotation.z; Euler order XYZ applies the roll before the heading), towards the side it was struck
-   * from — lies 3–5 s, then rolls back up over 1.1 s and stands a while. Lifted by 0.38·sin(roll) so the barrel
-   * of the body rests on the ground rather than in it. A cow already down is left alone.
+   * Hit by a vehicle (METHODS §54, animated §56): (ux, uz) = the way it is thrown (from the vehicle to the cow),
+   * speed in m/s. It slides 0.6–2.2 m that way over 0.6 s while playing 'fall<L|R>' (1.0 s, once: front knees
+   * buckle, it rolls onto that flank with the legs flailing, lands with a rock), then 'down<L|R>' (lying on its
+   * side breathing hard, paddling, trying to lift its head) for 3–5 s, then 'getup<L|R>' (2.4 s, once: rolls onto
+   * its chest with the legs folded, hindquarters up first while kneeling in front, then up in front), then idles.
+   * All of the body motion is in the clips (tools/bl_cow.py); here only the slide and the clip timing.
+   * L = it lands on its left flank (+x in its own frame), i.e. thrown towards its left. A cow already down is left alone.
    */
+  const FALL_T = 1.0, GETUP_T = 2.4;
+  for (const c of cows) for (const n of ['fallL', 'fallR', 'getupL', 'getupR']) if (c.acts[n]) { c.acts[n].setLoop(THREE.LoopOnce, 1); c.acts[n].clampWhenFinished = true; }
   function knock(c, ux, uz, speed) {
-    if (c.down) return false;
+    if (c.down || !c.acts.fallL) return false;
     const d = Math.hypot(ux, uz) || 1; ux /= d; uz /= d;
-    const yaw = c.root.rotation.y, lx = ux * Math.cos(yaw) - uz * Math.sin(yaw);   // throw along the cow's own +x (its left)?
+    const yaw = c.root.rotation.y, lx = ux * Math.cos(yaw) - uz * Math.sin(yaw);   // throw along the cow's own +x (its left)
     const p = c.root.position;
     c.down = { t: 0, x0: p.x, z0: p.z, ux, uz, slide: THREE.MathUtils.clamp(0.4 + speed * 0.18, 0.6, 2.2),
-      side: lx >= 0 ? -1 : 1, lie: 3 + Math.random() * 2 };
+      side: lx >= 0 ? 'L' : 'R', lie: 3 + Math.random() * 2, stage: 'fall' };
     c.target = null;
-    play(c, 'idle', 0.15);
+    play(c, 'fall' + c.down.side, 0.1);
     return true;
   }
   function downStep(c, dt) {
-    const D = c.down, p = c.root.position, FALL = 0.45, UP = 1.1, ease = (u) => u * u * (3 - 2 * u);
+    const D = c.down, p = c.root.position;
     D.t += dt;
-    let roll;
-    if (D.t < FALL) {
-      const u = D.t / FALL, s = D.slide * (1 - (1 - u) * (1 - u));
-      p.x = D.x0 + D.ux * s; p.z = D.z0 + D.uz * s;
-      roll = 1.45 * u * u;
-    } else if (D.t < FALL + D.lie) {
-      const k = D.t - FALL;
-      roll = 1.45 + 0.06 * Math.exp(-k * 8) * Math.sin(k * 26);      // a thud and a small rock on landing
-    } else if (D.t < FALL + D.lie + UP) {
-      roll = 1.45 * (1 - ease((D.t - FALL - D.lie) / UP));
-    } else {
-      c.down = null; c.root.rotation.z = 0; p.y = 0; c.timer = 4 + Math.random() * 4;
-      if (c.ob) { c.ob.x = p.x; c.ob.z = p.z; }
-      return;
-    }
-    c.root.rotation.z = D.side * roll;
-    p.y = 0.38 * Math.sin(roll);
+    const u = Math.min(1, D.t / 0.6), s = D.slide * (1 - (1 - u) * (1 - u));
+    p.x = D.x0 + D.ux * s; p.z = D.z0 + D.uz * s;
+    if (D.stage === 'fall' && D.t >= FALL_T) { D.stage = 'down'; play(c, 'down' + D.side, 0.25); }
+    else if (D.stage === 'down' && D.t >= FALL_T + D.lie) { D.stage = 'getup'; play(c, 'getup' + D.side, 0.3); }
+    else if (D.stage === 'getup' && D.t >= FALL_T + D.lie + GETUP_T) { c.down = null; c.timer = 4 + Math.random() * 4; play(c, 'idle', 0.35); }
     if (c.ob) { c.ob.x = p.x; c.ob.z = p.z; }
   }
 
   function update(dt) {
     for (const c of cows) {
-      if (c.down) { downStep(c, dt); c.mixer.update(dt * 0.3); continue; }
+      if (c.down) { downStep(c, dt); c.mixer.update(dt); continue; }
       if (c.goal) { steer(c, dt); c.mixer.update(dt); continue; }
       if (c.acts.walk.timeScale !== 1) { c.acts.walk.timeScale = 1; c.target = null; c.timer = 3; play(c, 'idle'); }
       c.timer -= dt;
