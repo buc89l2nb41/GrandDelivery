@@ -278,6 +278,7 @@ const drive = createDriving({
     if (type === 'crash' && e.speed > 6) { game.health -= Math.round(e.speed * 1.5); game.sinceHit = 0; }
     if (type === 'horn') audio.horn(e.on, e.kind);
     if (type === 'steal') audio.sfx(e.hadRiders ? 'fail' : 'buy');
+    if (type === 'jack') { audio.sfx('punchHeavy'); shake = Math.max(shake, 0.1); }   // the driver yanked out (§60)
     // heat (METHODS §25.7): taking a vehicle from its riders is reported; ramming at speed adds a little
     if (type === 'steal' && e.hadRiders) police.addHeat(1, '차를 빼앗긴 사람이 신고했어요');
     if (type === 'crash' && e.speed > 6) police.addHeat(0.4);
@@ -599,7 +600,7 @@ function updateGame(dt) {
   // traffic collisions
   game.hitCd -= dt; game.sinceHit += dt;
   for (const v of life.vehicles) {
-    if (drive.active || v.driven || v.parked) continue;   // in a vehicle: drive.js handles crashes
+    if (drive.active || v.driven || v.parked || v.held) continue;   // in a vehicle: drive.js handles crashes; held: being carjacked (§60)
     const r = v.kind === 'auto' ? 1.35 : 1.0;
     if (game.hitCd <= 0 && !carFall && Math.abs(v.x - p.x) < r * 0.8 && Math.abs(v.z - p.z) < r * 1.4) {
       game.health -= 22; game.hitCd = 1.2; game.sinceHit = 0;
@@ -725,6 +726,11 @@ function frame() {
     if (drive.active) { avatar.play('ride', 0.2); avatar.actions.ride.timeScale = 1; avatar.mixer.update(dt); }
     else if (river.riding) { avatar.play('sit', 0.3); avatar.actions.sit.timeScale = 1; avatar.mixer.update(dt); }
     else if (rig.downInfo && rig.downTilt > 0 && avatar.actions.fall) downAnim(dt);
+    else if (rig.jackT != null && avatar.actions.jack) {          // hauling a driver out (§60): scrubbed by drive.js
+      avatar.play('jack', 0.15);
+      const a = avatar.actions.jack; a.timeScale = 0; a.time = Math.min(0.999, rig.jackT) * a.getClip().duration;
+      avatar.mixer.update(dt);
+    }
     else if (river.retching && avatar.actions.retch) { avatar.play('retch', 0.35); avatar.actions.retch.timeScale = 1; avatar.mixer.update(dt); spew(dt); }
     else if (rig.player.visible) { avatar.update(dt, rig.moveSpeed, river.swimming, rig.airborne); melee.update(dt); }
   }

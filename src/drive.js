@@ -1,5 +1,5 @@
 // Stealing and driving vehicles (METHODS §23).
-// F near an auto-rickshaw or motorbike (parked or moving): its riders are pushed off (life.steal ->
+// F near an auto-rickshaw or motorbike (parked or moving): with someone aboard, a carjack (§60: brake, step to the driver, haul him out); its riders are pushed off (life.steal ->
 // they stand and stare, then walk to the footpath), nearby people stop and look (life.alarm), and the
 // player sits in the vehicle playing the 'ride' clip. WASD drives it with a small arcade model:
 //   speed  fwd += throttle * accel (S brakes, then reverses slowly), rolling drag, top speed per kind
@@ -35,10 +35,60 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     return best;
   };
 
-  function enter(o) {
-    const moving = !o.parked && (o.cur ?? o.speed) > 0.5;
-    const hadRiders = o.riders.length;
-    life.steal(o);
+  // carjack (METHODS §60): F next to a vehicle with someone on it no longer teleports you aboard. The vehicle
+  // brakes hard (o.held, life.js), you step to the driver's side (0.25 s, the side you came from), play the
+  // 'jack' clip facing the seat (1.2 s, scrubbed by rig.jackT 0..1 in main.js), and at its yank (0.66) the driver
+  // is thrown out along the pull and falls (life.steal pull); you climb on when the clip ends. Interrupted (you
+  // are knocked down, the camera mode changes) it is called off; after the yank the vehicle is left parked.
+  const SEAT_Z = { auto: 0.55, bike: -0.05 }, DOOR = { auto: 1.12, bike: 0.74 }, APPROACH = 0.25, CLIP = 1.2, YANK = 0.66;
+  let jack = null;
+  function startJack(o) {
+    const p = rig.player.position, yaw = o.g.rotation.y;
+    const side = Math.cos(yaw) * (p.x - o.x) - Math.sin(yaw) * (p.z - o.z) >= 0 ? 1 : -1;
+    jack = { o, t: 0, side, x0: p.x, z0: p.z, pulled: false, moving: !o.parked && (o.cur ?? o.speed) > 0.5, hadRiders: o.riders.length };
+    o.held = true;
+    rig.locked = true; rig.jackT = 0;
+  }
+  function endJack() {
+    const J = jack; jack = null;
+    J.o.held = false; rig.jackT = null;
+    if (!rig.downInfo) rig.locked = false;
+    return J;
+  }
+  function jackStep(dt) {
+    const J = jack, o = J.o, p = rig.player.position;
+    if (rig.downInfo || rig.mode !== 'third') {                   // knocked down mid-jack / camera switched
+      endJack();
+      if (J.pulled) { o.driven = false; o.parked = true; o.fwd = 0; life.abandon(o); }
+      return;
+    }
+    J.t += dt;
+    const yaw = o.g.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
+    const lx = J.side * DOOR[o.kind], lz = SEAT_Z[o.kind];
+    const tx = o.x + c * lx + s * lz, tz = o.z - s * lx + c * lz;      // beside the driver (vehicle frame → street)
+    const sx = o.x + s * lz, sz = o.z + c * lz;                        // the seat
+    const u = Math.min(1, J.t / APPROACH), e = u * u * (3 - 2 * u);
+    p.x = J.x0 + (tx - J.x0) * e; p.z = J.z0 + (tz - J.z0) * e;      // tracks the spot while the vehicle stops
+    rig.player.rotation.y = Math.atan2(sx - p.x, sz - p.z);
+    rig.jackT = Math.max(0, J.t - APPROACH) / CLIP;
+    if (!J.pulled && rig.jackT >= YANK) {
+      J.pulled = true;
+      // out of the seat and past you toward the back of the vehicle (you turn as you pull): mostly backward, so
+      // the body goes by your side instead of through you; starts beside the seat, 0.35 m behind it
+      let ux = c * J.side * 0.55 - s * 0.85, uz = -s * J.side * 0.55 - c * 0.85;
+      const n = Math.hypot(ux, uz); ux /= n; uz /= n;
+      const plx = lx * 0.6, plz = lz - 0.35;
+      life.steal(o, { pull: { x: o.x + c * plx + s * plz, z: o.z - s * plx + c * plz, ux, uz } });
+      o.fwd = 0;
+      onEvent('jack', { vehicle: o });
+    }
+    if (rig.jackT >= 1) { endJack(); enter(o, J); }
+  }
+
+  function enter(o, J = null) {
+    const moving = J ? J.moving : !o.parked && (o.cur ?? o.speed) > 0.5;
+    const hadRiders = J ? J.hadRiders : o.riders.length;
+    if (!J) life.steal(o);
     o.fwd = Math.min(o.fwd || 0, 3);           // the scuffle slows it down
     v = o; steer = 0;
     rig.drive = o;
@@ -75,11 +125,13 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
   window.addEventListener('keyup', (e) => { if (e.code === 'KeyG' && horn) { horn = false; onEvent('horn', { on: false }); } });
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'KeyF' || e.repeat || rig.mode !== 'third') return;
+    if (jack) return;
     if (v) exit();
-    else { const o = nearest(); if (o) enter(o); }
+    else { const o = nearest(); if (o) (o.riders.length && !o.parked ? startJack(o) : enter(o)); }
   });
 
   function update(dt) {
+    if (jack) jackStep(dt);
     if (v && rig.mode !== 'third') exit(true);  // camera preset / free cam pulls the player out
     if (!v) return;
     const S = SPEC[v.kind], a = rig.axis();
@@ -168,6 +220,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     exit,
     get active() { return !!v; },
     get vehicle() { return v; },
+    get jacking() { return !!jack; },
     get last() { return last; },
     get kind() { return v ? v.kind : null; },
     get speed() { return v ? Math.abs(v.fwd) : 0; },
@@ -175,10 +228,11 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     get horn() { return horn; },
     get max() { return v ? SPEC[v.kind].max : 1; },
     /** the vehicle F would take right now (minimap highlight) */
-    nearest: () => (v || rig.mode !== 'third' ? null : nearest()),
+    nearest: () => (v || jack || rig.mode !== 'third' ? null : nearest()),
     /** hint line for the HUD */
     hint() {
       if (v) return `W/S 가속·브레이크 · A/D 조향 · G 경적 · F 내리기 · ${Math.round(Math.abs(v.fwd) * 3.6)} km/h`;
+      if (jack) return null;
       const o = rig.mode === 'third' ? nearest() : null;
       return o ? `F: ${SPEC[o.kind].label} ${o.riders.length ? '훔쳐 타기' : '타기'}` : null;
     },

@@ -458,15 +458,22 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     return w;
   }
   /** player takes vehicle v: riders are pushed off, AI stops (drive.js moves it from now on) */
-  function steal(v) {
+  function steal(v, opt = {}) {
     // owners walking back to reclaim it stop where they are
     if (v.owners) for (const w of v.owners) if (w.goal === v) { w.goal = null; w.standing = true; w.pause = R(1.5, 3); w.face = Math.atan2(v.x - w.pos.x, v.z - w.pos.z); w.resume = true; }
     v.reclaimT = null;
     const owners = [];
     v.riders.forEach((r, k) => {
-      if (r.walker && !r.owner) release(v, r.walker, v.x + 1.2, v.z);     // a taxi passenger
-      else if (r.walker) owners.push(release(v, r.walker, v.x + (k % 2 ? 1.1 : -1.1), v.z) || r.walker);
-      else owners.push(eject(v, r, k));
+      if (r.walker && !r.owner) { release(v, r.walker, v.x + 1.2, v.z); return; }     // a taxi passenger
+      const w = r.walker ? release(v, r.walker, v.x + (k % 2 ? 1.1 : -1.1), v.z) || r.walker : eject(v, r, k);
+      // the driver, hauled out by the player (§60): starts beside the seat and is thrown down along the pull
+      // (falls, lies, gets up: the §57 clips); a hot-tempered one comes back at you (§40), the rest run
+      if (k === 0 && opt.pull) {
+        const P = opt.pull;
+        w.pos.set(P.x, 0, P.z);
+        knock(w, P.x - P.ux, P.z - P.uz, { ux: P.ux, uz: P.uz, slide: 1.3 });
+      }
+      owners.push(w);
     });
     if (owners.length) v.owners = owners;           // they may come back for it (abandon)
     v.riders = [];
@@ -705,7 +712,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         // every frame against the push-out and the vehicle shook on the spot, never getting past. The side to pass
         // on is chosen once per obstacle (v.avoid) and kept, and flipped only if the street edge leaves no room.
         const rv = v.kind === 'auto' ? 1.15 : 0.8;
-        let target = v.laneX, want = v.speed, nearest = null;
+        let target = v.laneX, want = v.held ? 0 : v.speed, nearest = null;   // held: being carjacked (§60)
         for (const o of blockers) {
           if (o === v) continue;
           const ahead = (o.z - v.z) * v.dir;
@@ -734,7 +741,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         }
         target = THREE.MathUtils.clamp(target, -3.4, 3.4);
         const cur0 = v.cur ?? v.speed;
-        v.cur = cur0 + (want - cur0) * Math.min(1, dt * 2.5);
+        v.cur = cur0 + (want - cur0) * Math.min(1, dt * (v.held ? 5 : 2.5));
         // steering (§53): the vehicle used to slide sideways toward the target lane (x eased straight to it) with its
         // nose turned a token 0.08 rad per metre, so it crabbed round obstacles like a cursor. Now it drives: aim at
         // the target lane a look-ahead in front (pure pursuit, ≥ 3.2 m or 1.4 s), turn the heading toward that at a

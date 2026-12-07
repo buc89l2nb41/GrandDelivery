@@ -352,10 +352,34 @@ def pose_getup(rig, p):
     v = kd_keyed(p, [(0.0, KD_REST), (0.32, KD_SIT), (0.4, KD_SIT), (0.7, KD_CROU), (1.0, KD_STAND)])
     return kd_pose(rig, v)
 
-ONCE = {"fall", "getup"}   # one-shots: keyed with p = f/n so the last frame is the end pose (§57)
+# ---- carjack (METHODS §60): jack (1.2 s, once), the player hauling a seated driver out of a vehicle. Facing the
+# seat from beside it: step in on the left foot and reach both hands to the collar (0.3), close the grip (0.42),
+# throw the weight back and turn the chest hard to the right with the elbows driving back (0.68: the yank, the game
+# throws the driver out here), let go with the arms flung open (0.82), settle back to standing (1.0).
+#          lean twist drop  lThigh lKnee rThigh rKnee armSw armFl armOut nod
+JK_STAND = (0,   0,    0,    0,     2,    0,     2,    2,    12,   4,     0)
+JK_REACH = (24,  -10,  0.06, 28,    36,   -8,    10,   80,   10,   10,    12)
+JK_GRAB  = (27,  -12,  0.08, 30,    42,   -8,    12,   70,   42,   6,     14)
+JK_YANK  = (-14, 42,   0.10, 12,    26,   -22,   22,   -28,  95,   16,    -6)
+JK_THROW = (-6,  58,   0.07, 6,     16,   -16,   16,   -10,  45,   40,    -8)
+JK_END   = (3,   12,   0.02, 4,     8,    -4,    8,    4,    20,   8,     0)
+def pose_jack(rig, p):
+    v = kd_keyed(p, [(0.0, JK_STAND), (0.3, JK_REACH), (0.42, JK_GRAB), (0.68, JK_YANK), (0.82, JK_THROW), (1.0, JK_END)])
+    lean, tw, drop, lth, lkn, rth, rkn, asw, afl, aout, nod = v
+    D = {}
+    legs(rig, D, "l", lth, lkn, 0, out=6)
+    legs(rig, D, "r", rth, rkn, 0, out=8)
+    D["pelvis"] = rig.twist(tw * 0.35)
+    # the right arm leads the yank a little lower and wider than the left
+    upper_body(rig, D, lean=lean, twist=tw, head_nod=nod, head_twist=-tw * 0.4,
+               arm={"l": (asw, afl, aout), "r": (asw - 6, afl + 6, aout + 6)})
+    return D, -rig.U * drop
+
+ONCE = {"fall", "getup", "jack"}   # one-shots: keyed with p = f/n so the last frame is the end pose (§57)
 
 CLIPS = {
     "fall": (0.9, lambda r, p, t: pose_fall(r, p)),
+    "jack": (1.2, lambda r, p, t: pose_jack(r, p)),
     "lie": (3.0, lambda r, p, t: pose_lie(r, p, t)),
     "getup": (2.0, lambda r, p, t: pose_getup(r, p)),
     "retch": (1.8, lambda r, p, t: pose_retch(r, p)),
