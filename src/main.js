@@ -26,7 +26,7 @@ import { createKeymap, ACTIONS } from './keys.js';
 import { createTouch } from './touch.js';
 import { createGhost } from './ghost.js';
 import { createRiver } from './river.js';
-import { createBlood } from './blood.js';
+import { createBlood, VOMIT } from './blood.js';
 import { createWorldMap } from './worldmap.js';
 import { RIVER } from './world.js';
 
@@ -354,6 +354,7 @@ function impact(kind) {
   shake = Math.max(shake, kind === 'heavy' ? 0.12 : 0.06);
 }
 const blood = createBlood(world);   // spatter from lathi blows (§43) and fist fights (§44)
+const vomit = createBlood(world, VOMIT);   // river water brought back up (§51)
 const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT, world, blood, onHit: impact });
 // punching pedestrians (METHODS §36): a small shake sells the impact
 // pedestrians who hit back (METHODS §37): two jabs a second; a jab that lands on you (still within reach, you in
@@ -559,6 +560,18 @@ function updateGodRays() {
 // and 13 cm forward along the view (in front of the face, so the near plane cuts the head away) — and keep the
 // shake. The rig (controls.js) already turned the body to the view and set the camera's rotation.
 const headBone = avatar ? avatar.root.getObjectByName('head') : null;
+// retching (§51): through the heave (clip phase 0.41–0.6) pour a stream from the mouth. On all fours the head
+// hangs face-down, so the mouth is ~8 cm ahead of the head bone (toward where the head points from the hips) and
+// ~10 cm below it; that hips→head line is also the way the stream is thrown.
+const pelvisBone = avatar ? avatar.root.getObjectByName('pelvis') : null;
+const _mh = new THREE.Vector3(), _mp = new THREE.Vector3();
+function spew(dt) {
+  const ph = river.retchPhase;
+  if (!headBone || !pelvisBone || ph < 0.41 || ph > 0.6) return;
+  world.worldToLocal(headBone.getWorldPosition(_mh)); world.worldToLocal(pelvisBone.getWorldPosition(_mp));
+  let fx = _mh.x - _mp.x, fz = _mh.z - _mp.z; const d = Math.hypot(fx, fz) || 1; fx /= d; fz /= d;
+  vomit.spew(_mh.x + fx * 0.08, _mh.y - 0.1, _mh.z + fz * 0.08, fx, fz, dt, 1.25 - Math.abs(ph - 0.47) * 4);
+}
 const _eye = new THREE.Vector3();
 function placeEye() {
   if (!rig.firstPerson || rig.mode !== 'third' || !headBone || !rig.player.visible && !drive.active) return;
@@ -600,6 +613,7 @@ function frame() {
   if (avatar) {
     if (drive.active) { avatar.play('ride', 0.2); avatar.actions.ride.timeScale = 1; avatar.mixer.update(dt); }
     else if (river.riding) { avatar.play('sit', 0.3); avatar.actions.sit.timeScale = 1; avatar.mixer.update(dt); }
+    else if (river.retching && avatar.actions.retch) { avatar.play('retch', 0.35); avatar.actions.retch.timeScale = 1; avatar.mixer.update(dt); spew(dt); }
     else if (rig.player.visible) { avatar.update(dt, rig.moveSpeed, river.swimming, rig.airborne); melee.update(dt); }
   }
   else {
@@ -615,6 +629,7 @@ function frame() {
   life.update(dt, t, rig.mode === 'third' && !drive.active ? rig.player.position : null, rig.mode === 'third' ? rig.player.position : camera.position);
   police.update(dt);
   blood.update(dt, innerHeight * Math.min(devicePixelRatio, 1.5));
+  vomit.update(dt, innerHeight * Math.min(devicePixelRatio, 1.5));
   cattle.update(dt);
   river.update(dt, t, camera);
   leafUniforms.uTime.value = t;
@@ -676,4 +691,4 @@ window.addEventListener('resize', () => {
 });
 
 // Debug/automation handle (used for look-dev from the agent's browser session)
-window.app = { melee, avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river, worldmap };
+window.app = { melee, vomit, avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river, worldmap };

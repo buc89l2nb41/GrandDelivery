@@ -275,7 +275,31 @@ def pose_punch(rig, p):
     return D, off
 
 
+def pose_retch(rig, p):
+    """retching on all fours after swallowing river water (METHODS §51), 1.8 s loop, one heave at p = 0.42
+    (the game spews at that phase). Kneeling: thighs near vertical, shins flat on the ground pointing back,
+    insteps down; the spine leans ~72° so the back is near level; arms straight down to the ground, hands a
+    little ahead of the shoulders. Before the heave the back hunches up (shoulders rise, head lifts); on the
+    heave the head and neck thrust down, the elbows give and the hips rock back."""
+    D = {}
+    a = bump(p, 0.30, 0.07)                                # wind-up: back hunches, head comes up
+    k = bump(p, 0.42, 0.05)                                # the heave
+    br = math.sin(4 * math.pi * p)                         # ragged panting in between
+    for s in ("l", "r"):
+        legs(rig, D, s, 12 - 3 * k, 102, -168, out=9)
+    D["pelvis"] = rig.lean(34 - 6 * k + 4 * a)
+    lean = 72 - 9 * a + 5 * k + 1.5 * br
+    upper_body(rig, D, lean=lean, breathe=-3 * a + 1.2 * br,
+               arm={"l": (lean + 14 - 6 * k, 6 + 16 * k, 10), "r": (lean + 14 - 6 * k, 6 + 16 * k, 10)})
+    D["neck_01"] = rig.lean(lean + 10 - 14 * a + 16 * k)
+    D["head"] = rig.lean(84 - 22 * a + 26 * k)
+    hip = rig.head["thigh_l"].z
+    drop = hip - (0.08 + rig.leg * math.cos(math.radians(12 - 3 * k)))
+    return D, -rig.U * drop + rig.F * (-0.04 * k)
+
+
 CLIPS = {
+    "retch": (1.8, lambda r, p, t: pose_retch(r, p)),
     "punch": (1.0, lambda r, p, t: pose_punch(r, p)),
     # name: (seconds, fn(rig, phase01, t_seconds))
     "idle": (7.5, lambda r, p, t: pose_idle(r, t)),

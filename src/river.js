@@ -381,7 +381,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   const SEAT = new THREE.Vector3(0, 0.0, 0.7);
 
   // swimmer state
-  const st = { dive: 0, diveV: 0, sub: 0, bubbleT: 0, diveTold: false, surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
+  const st = { swallow: 0, retchT: 0, retchLock: false, dryT: 0, lastRetch: -99, dive: 0, diveV: 0, sub: 0, bubbleT: 0, diveTold: false, surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
   const wetU = avatar ? applyWetness(avatar.root) : null;   // wet clothes/skin/hair after the river (§33)
   const prints = createFootprints(world, setupMaterial);    // wet shoe prints on dry ground (§34)
   st.feetWater = 0; st.strideAcc = 0; st.side = 1;
@@ -556,6 +556,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
 
     if (!playing || ferry.rider) {
       rig.jumpReq = false; rig.airborne = false; st.air = false; st.vy = 0;
+      stopRetch();
       if (!ferry.rider) { st.swim = false; st.wet = false; rig.speeds = null; if (avatar) { avatar.root.rotation.x = 0; avatar.root.position.set(0, 0, 0); } }
       if (wetU) updateWetness(wetU, st, { feetY: p.y, inWater: false, depth: 0, swimming: false, dt });
       toxicTick(dt, false);
@@ -684,6 +685,38 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     }
     breathTick(dt);
     toxicTick(dt, st.wet);
+    retchTick(dt, t, p);
+  }
+
+  // retching (§51): swallowing river water — mostly with the head under, a little while swimming — builds
+  // st.swallow (seconds). Back on dry ground with ≥ 2.5 of it, the player drops to all fours and heaves twice
+  // (avatar clip 'retch', 1.8 s a loop, heave at phase 0.42), each heave bringing up some of the filth
+  // (contamination −12). Badly contaminated (> 55) you may also retch at random, at most every 25 s.
+  // Movement is locked meanwhile; a lathi knockdown, the water or a respawn ends it.
+  const RETCH_LOOP = 1.8, RETCH_DUR = 2 * RETCH_LOOP + 0.1;
+  function retchTick(dt, t, p) {
+    if (st.sub > 0.5) st.swallow += dt; else if (st.swim) st.swallow += dt * 0.15;
+    const inW = p.y < Rv.water - 0.03 && p.z < Rv.north && p.z > Rv.south;
+    if (st.retchT > 0) {
+      const ph0 = ((RETCH_DUR - st.retchT) / RETCH_LOOP) % 1;
+      st.retchT -= dt;
+      const ph1 = ((RETCH_DUR - st.retchT) / RETCH_LOOP) % 1;
+      if (ph0 < 0.4 && ph1 >= 0.4) { audio.sfx('retch'); game.toxic = Math.max(0, game.toxic - 12); hud.setToxic(game.toxic); }
+      if (st.retchT <= 0 || rig.downTilt > 0 || inW || drive.active) stopRetch();
+    } else if (!inW && !st.air && rig.downTilt === 0 && !rig.locked) {
+      st.dryT += dt;
+      const sick = st.swallow >= 2.5 && st.dryT > 0.6;
+      const queasy = game.toxic > 55 && t - st.lastRetch > 25 && Math.random() < dt * 0.06;
+      if (sick || queasy) {
+        st.retchT = RETCH_DUR; st.lastRetch = t; st.swallow = 0; st.dryT = 0;
+        rig.locked = true; st.retchLock = true;
+        hud.toast(sick ? '우웩… 강물을 너무 많이 삼켰어요' : '속이 뒤집혀요… 오염이 심해요', 2.4);
+      }
+    } else st.dryT = 0;
+  }
+  function stopRetch() {
+    st.retchT = 0;
+    if (st.retchLock) { st.retchLock = false; rig.locked = false; }
   }
 
   /** breath (§50): 100 = full; ~22 s under water, then drowning costs 8 health/s. Refills in ~2.5 s above. */
@@ -705,6 +738,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
 
   function reset() {
     if (ferry.rider) { ferry.rider = false; rig.locked = false; }
+    stopRetch(); st.swallow = 0; st.dryT = 0;
     st.swim = st.wet = false; st.vy = 0; game.toxic = 0; rig.speeds = null;
     st.dive = st.diveV = st.sub = 0; rig.pivotDrop = 0; game.breath = 100; hud.setBreath(100);
     if (wetU) { wetU.uWet.value = 0; st.wetH = 0; }
@@ -716,6 +750,11 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     group, ferry, pre, update, hint, reset, flowAt, rubbish, splash, wetness: wetU, prints,
     get swimming() { return st.swim; },
     get submerged() { return st.sub > 0.5; },
+    /** on all fours bringing up river water (§51); retchPhase = position in the 1.8 s 'retch' clip (0..1) */
+    get retching() { return st.retchT > 0; },
+    /** debug / scripted: retch now as if you had swallowed too much (ignored in water or when locked) */
+    retchNow() { st.swallow = 9; st.dryT = 1; },
+    get retchPhase() { return st.retchT > 0 ? ((RETCH_DUR - st.retchT) / RETCH_LOOP) % 1 : -1; },
     get wet() { return st.wet; },
     get riding() { return ferry.rider; },
   };

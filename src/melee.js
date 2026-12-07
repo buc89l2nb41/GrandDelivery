@@ -57,7 +57,7 @@ export function createMelee({ rig, life, avatar, audio, police, drive, river, ca
   const posed = !!(B.spine && B.r[0] && B.r[1] && B.r[2] && B.l[0]);
   let t = DUR, side = 1, struck = true;
 
-  const canPunch = () => rig.mode === 'third' && rig.player.visible && !drive.active && !river.swimming && !river.riding && !rig.airborne && !isPaused();
+  const canPunch = () => rig.mode === 'third' && rig.player.visible && !drive.active && !river.swimming && !river.riding && !river.retching && !rig.airborne && !isPaused();
 
   /** start a jab (ignored mid-jab after the fist has landed less than 0.3 s ago, so mashing gives a rhythm) */
   function attack() {

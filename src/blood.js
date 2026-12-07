@@ -6,7 +6,11 @@
 import * as THREE from 'three';
 import { makeSurfaceProbe } from './footprints.js';
 
-export function createBlood(parent) {
+/** colours of the drops / mist / ground stains; createBlood(parent, VOMIT) is the river-water retch (§51) */
+export const BLOOD = { drop: [0.2, 0.01, 0.01], mist: [0.32, 0.03, 0.03], stain: [0.13, 0.008, 0.008], stainA: 0.85, stainR: 1 };
+export const VOMIT = { drop: [0.26, 0.22, 0.07], mist: [0.34, 0.3, 0.15], stain: [0.19, 0.16, 0.05], stainA: 0.9, stainR: 1.6 };
+
+export function createBlood(parent, pal = BLOOD) {
   const probe = makeSurfaceProbe(parent);
   const R = Math.random;
 
@@ -19,16 +23,16 @@ export function createBlood(parent) {
   geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
   geo.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uScale: { value: 500 } },
+    uniforms: { uScale: { value: 500 }, uDrop: { value: new THREE.Color(...pal.drop) }, uMist: { value: new THREE.Color(...pal.mist) } },
     vertexShader: `attribute float aSize; attribute float aAlpha; uniform float uScale; varying float vA; varying float vS;
       void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = aSize * uScale / max(0.1, -mv.z);
         gl_Position = projectionMatrix * mv; vA = aAlpha; vS = aSize; }`,
     // drops: dark, nearly opaque discs with a small wet highlight; mist (large points): soft, thin, lighter red
-    fragmentShader: `varying float vA; varying float vS;
+    fragmentShader: `varying float vA; varying float vS; uniform vec3 uDrop; uniform vec3 uMist;
       void main() { vec2 c = gl_PointCoord - 0.5; float d = length(c); if (d > 0.5 || vA <= 0.0) discard;
         float mist = step(0.06, vS);
         float hi = (1.0 - mist) * smoothstep(0.2, 0.0, length(c - vec2(-0.14, -0.14)));
-        vec3 col = mix(vec3(0.2, 0.01, 0.01), vec3(0.32, 0.03, 0.03), mist) + hi * 0.18;
+        vec3 col = mix(uDrop, uMist, mist) + hi * 0.18;
         float a = mix(smoothstep(0.5, 0.35, d), smoothstep(0.5, 0.0, d) * 0.5, mist);
         gl_FragColor = vec4(col, a * vA); }`,
     transparent: true, depthWrite: false,
@@ -52,12 +56,13 @@ export function createBlood(parent) {
     vertexShader: `attribute float aA; attribute float aSeed; varying float vA; varying float vSeed; varying vec2 vP;
       void main() { vA = aA; vSeed = aSeed; vP = position.xz;
         gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `varying float vA; varying float vSeed; varying vec2 vP;
+    uniforms: { uCol: { value: new THREE.Color(...pal.stain) }, uA: { value: pal.stainA } },
+    fragmentShader: `varying float vA; varying float vSeed; varying vec2 vP; uniform vec3 uCol; uniform float uA;
       void main() { float r = length(vP) * 2.0, th = atan(vP.y, vP.x);
         float edge = 0.84 + 0.06 * sin(th * 3.0 + vSeed) + 0.04 * sin(th * 7.0 + vSeed * 2.3);
         float a = smoothstep(edge, edge - 0.08, r);
         if (a * vA <= 0.01) discard;
-        gl_FragColor = vec4(vec3(0.13, 0.008, 0.008) * (0.8 + 0.4 * smoothstep(edge, 0.0, r)), a * vA * 0.85); }`,
+        gl_FragColor = vec4(uCol * (0.8 + 0.4 * smoothstep(edge, 0.0, r)), a * vA * uA); }`,
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   const stains = new THREE.InstancedMesh(sGeo, sMat, M);
@@ -70,7 +75,7 @@ export function createBlood(parent) {
   function stain(x, y, z, r) {
     const i = sNext; sNext = (sNext + 1) % M;
     _q.setFromAxisAngle(_up, R() * 6.2832);
-    stains.setMatrixAt(i, _m.compose(_p.set(x, y + 0.006, z), _q, _s.set(r * (0.8 + 0.5 * R()), 1, r)));
+    stains.setMatrixAt(i, _m.compose(_p.set(x, y + 0.006, z), _q, _s.set(r * pal.stainR * (0.8 + 0.5 * R()), 1, r * pal.stainR)));
     sAge[i] = 0; aA.setX(i, 1);
     stains.instanceMatrix.needsUpdate = true; aA.needsUpdate = true;
   }
@@ -93,6 +98,22 @@ export function createBlood(parent) {
       // a couple of stains right under the hit, the rest where drops land (update)
       stain(x + ux * 0.25 + (R() - 0.5) * 0.2, probe(x, 0, z), z + uz * 0.25 + (R() - 0.5) * 0.2, 0.09 + 0.06 * R());
       stainBudget = Math.min(10, stainBudget + 6 * k);
+    },
+    /**
+     * a stream poured from a mouth at (x, y, z) facing (ux, uz): call every frame while it runs (k ≈ 1 full flow).
+     * Drops leave forward and down in a narrow fan, a few mist puffs; where they land they pool (stains).
+     */
+    spew(x, y, z, ux, uz, dt, k = 1) {
+      const d = Math.hypot(ux, uz) || 1; ux /= d; uz /= d;
+      for (let n = Math.floor(360 * k * dt + R()); n > 0; n--) {
+        const side = (R() - 0.5) * 0.5, sp = 0.6 + R() * 1.1;
+        emit(0, x + (R() - 0.5) * 0.04, y + (R() - 0.5) * 0.04, z + (R() - 0.5) * 0.04,
+          (ux - uz * side) * sp, -0.4 - R() * 0.9, (uz + ux * side) * sp, 0.012 + R() ** 2 * 0.026, 1.2, 1);
+      }
+      if (R() < 8 * dt) emit(1, x + ux * 0.05, y - 0.05, z + uz * 0.05, ux * 0.3, -0.1, uz * 0.3, 0.07 + R() * 0.05, 0.4, 0.4);
+      stainBudget = Math.min(10, stainBudget + 9 * k * dt);
+      // the puddle itself grows right under the mouth, not only where single drops happen to land
+      if (R() < 5 * k * dt) stain(x + ux * (0.12 + R() * 0.2) + (R() - 0.5) * 0.12, probe(x, 0, z), z + uz * (0.12 + R() * 0.2) + (R() - 0.5) * 0.12, 0.07 + 0.05 * R());
     },
     update(dt, viewH) {
       mat.uniforms.uScale.value = viewH * 0.5 * 1.7;
