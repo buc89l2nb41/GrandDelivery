@@ -44,6 +44,9 @@ function twist(bone, a) {
 }
 
 export function createMelee({ rig, life, avatar, audio, police, drive, river, canvas, isPaused, onHit = () => {} }) {
+  // combo (METHODS §40): jabs thrown within 0.8 s of each other chain; every third is a hook (2 damage, bigger
+  // shove, longer hit-stop, the chest turning harder into it)
+  let combo = 0, lastT = -9, heavy = false;
   const root = avatar ? avatar.root : null;
   const bone = (n) => (root ? root.getObjectByName(n) : null);
   const B = {
@@ -58,12 +61,16 @@ export function createMelee({ rig, life, avatar, audio, police, drive, river, ca
 
   /** start a jab (ignored mid-jab after the fist has landed less than 0.3 s ago, so mashing gives a rhythm) */
   function attack() {
-    if (!canPunch() || t < 0.3) return;
+    if (!canPunch() || t < 0.3 || rig.downTilt > 0) return;
     t = 0; side = -side; struck = false;
+    const now = performance.now() / 1000;
+    combo = now - lastT < 0.8 ? combo + 1 : 1; lastT = now;
+    heavy = combo % 3 === 0;
     // soft lock-on: turn to face the nearest walker roughly ahead within 1.9 m, so jabs don't whiff past people
     const p = rig.player.position, yaw = rig.player.rotation.y;
     let best = null, bd = 1.9;
-    for (const w of life.walkers) {
+    const cop = police.footTarget && police.footTarget();
+    for (const w of cop ? life.walkers.concat([cop]) : life.walkers) {
       if (w.hidden || w.down) continue;
       const dx = w.pos.x - p.x, dz = w.pos.z - p.z, d = Math.hypot(dx, dz);
       if (d < bd && (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / (d || 1) > 0.2) { bd = d; best = w; }
@@ -74,17 +81,22 @@ export function createMelee({ rig, life, avatar, audio, police, drive, river, ca
   function strike() {
     const p = rig.player.position, yaw = rig.player.rotation.y, fx = Math.sin(yaw), fz = Math.cos(yaw);
     let best = null, bd = REACH;
-    for (const w of life.walkers) {
+    const cop = police.footTarget && police.footTarget();
+    for (const w of cop ? life.walkers.concat([cop]) : life.walkers) {
       if (w.hidden || w.down || w.busy) continue;
       const dx = w.pos.x - p.x, dz = w.pos.z - p.z, d = Math.hypot(dx, dz);
       if (d < bd && (dx * fx + dz * fz) / (d || 1) > CONE) { bd = d; best = w; }
     }
-    if (!best) { audio.sfx('swing'); return; }
-    life.knock(best, p.x, p.z);
-    life.scare(p.x, p.z, 10, best);
-    audio.sfx('punch');
-    police.addHeat(0.5, '행인을 때렸다는 신고가 들어왔어요');
-    onHit(best);
+    if (!best) { audio.sfx('swing'); combo = 0; return; }
+    const dmg = heavy ? 2 : 1;
+    const res = best === cop ? police.hurtCop(p.x, p.z, dmg) : life.hurt(best, p.x, p.z, dmg);
+    if (res === 'block') { audio.sfx('block'); onHit(best, 'block'); return; }
+    if (best !== cop) {
+      life.scare(p.x, p.z, 10, best);
+      police.addHeat(res === 'down' ? 0.5 : 0.25, '행인을 때렸다는 신고가 들어왔어요');
+    }
+    audio.sfx(heavy || res === 'down' ? 'punchHeavy' : 'punch');
+    onHit(best, heavy || res === 'down' ? 'heavy' : 'hit');
   }
 
   // input: V (rebindable "attack"), a mouse click that was not a drag, gamepad RB (controls.js MAP) and touch
@@ -123,7 +135,7 @@ export function createMelee({ rig, life, avatar, audio, police, drive, river, ca
       if (w <= 0) return;
       const [up, lo, hand] = side > 0 ? B.r : B.l;
       // chest turns into the punch, the fist goes to a point ~0.55 m ahead of the sternum, slightly to its side
-      twist(B.spine, side * 0.32 * w);       // +y turns the right shoulder (−x) forward
+      twist(B.spine, side * (heavy ? 0.55 : 0.32) * w);       // +y turns the right shoulder (−x) forward; the hook turns harder
       const fwd = _dir.set(0, 0, 1).applyQuaternion(root.getWorldQuaternion(_q)).normalize();
       const target = B.spine.getWorldPosition(new THREE.Vector3()).addScaledVector(fwd, 0.62).add(new THREE.Vector3(0, 0.12, 0));
       const right = new THREE.Vector3().crossVectors(_up, fwd).normalize();   // character's left (models face +z)

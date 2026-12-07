@@ -340,7 +340,14 @@ function mapData() {
 function objective() {
   return missions.objective() || (markerA.visible ? { x: PICKUP.x, z: PICKUP.z, color: '#f2a23a' } : markerB.visible ? { x: game.drop.x, z: game.drop.z, color: '#4fc3f7' } : worldmap.waypoint);
 }
-const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT });
+// hit-stop (METHODS §40): a landed blow freezes the world for a few frames (dt × 0.08), a heavy one longer
+let hitStop = 0;
+function impact(kind) {
+  if (kind === 'block') { shake = Math.max(shake, 0.03); return; }
+  hitStop = Math.max(hitStop, kind === 'heavy' ? 0.09 : 0.05);
+  shake = Math.max(shake, kind === 'heavy' ? 0.12 : 0.06);
+}
+const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT, world, onHit: impact });
 // punching pedestrians (METHODS §36): a small shake sells the impact
 // pedestrians who hit back (METHODS §37): two jabs a second; a jab that lands on you (still within reach, you in
 // front of them, and 70 % of the time; the rest glance off) costs 3–4 health (≈ 5 /s: a fight you can lose in
@@ -353,7 +360,7 @@ life.hooks.attack = (w) => {
   hud.hit(); audio.sfx('punch'); shake = Math.max(shake, 0.09);
   p.x += (dx / (d || 1)) * 0.18; p.z += (dz / (d || 1)) * 0.18; rig.pushOut(p);
 };
-const melee = createMelee({ rig, life, avatar, audio, police, drive, river, canvas: renderer.domElement, isPaused: () => pause.open, onHit: () => { shake = Math.max(shake, 0.06); } });
+const melee = createMelee({ rig, life, avatar, audio, police, drive, river, canvas: renderer.domElement, isPaused: () => pause.open, onHit: (w, kind) => impact(kind) });
 life.onEvent = (type) => { if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2); };
 const keymap = createKeymap(save.settings, () => persist());
 const touch = createTouch(rig, new URLSearchParams(location.search).has('touch'));
@@ -400,6 +407,8 @@ const nearCow = () => {
 let interactCd = 0;
 function interactHint() {
   if (rig.mode !== 'third' || drive.active) return null;
+  const bribe = police.bribeHint();
+  if (bribe) return bribe;
   const p = rig.player.position;
   if (Math.hypot(p.x - CHAI.x, p.z - CHAI.z) < 2.2) return `E: 차이 한 잔 ₹${CHAI.price} (체력 +${CHAI.heal})`;
   if (nearCow()) return 'E: 소 쓰다듬기';
@@ -407,6 +416,8 @@ function interactHint() {
 }
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyE' || e.repeat || rig.mode !== 'third' || drive.active || pause.open || interactCd > 0) return;
+  // the constable after you, within 3 m: pay him off (§40) — works even while you lie on the ground
+  if (police.bribe()) { interactCd = 0.8; return; }
   const p = rig.player.position;
   if (Math.hypot(p.x - CHAI.x, p.z - CHAI.z) < 2.2) {
     interactCd = 0.6;
@@ -515,7 +526,8 @@ function frame() {
     requestAnimationFrame(frame);
     return;
   }
-  const dt = Math.min(timer.getDelta(), 0.1);
+  let dt = Math.min(timer.getDelta(), 0.1);
+  if (hitStop > 0) { hitStop -= dt; dt *= 0.08; }
   const t = timer.getElapsed();
   drive.update(dt);
   river.pre();

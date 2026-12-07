@@ -1,33 +1,49 @@
-// Heat and the traffic constable (METHODS §25.7).
-// Taking a vehicle from its riders raises "heat" (★, max 3); ramming things at speed in a vehicle adds a little.
+// Heat and the traffic constable (METHODS §25.7, §40).
+// Hitting people, taking a vehicle from its riders or ramming things raises "heat" (★, max 3).
 // With ★ ≥ 1 the constable at the north-end post blows his whistle and follows on his white motorbike.
 //   chase   steer towards the player (turn rate capped), speed min(10, 2 + 0.8·distance) so he eases in,
-//           x/z kept to the street, circle push-out against vehicles and cows (no ramming, no violence)
+//           x/z kept to the street, circle push-out against vehicles and cows
 //   escape  more than 35 m away, heat drains one ★ per 12 s; at 0 he gives up and rides back
-//   caught  within 2.6 m while you are slow (< 4 m/s) or on foot for 1.2 s: a challan (fine ₹150 per ★),
-//           you are taken off the vehicle (its owners come back for it) and heat resets
-// The tone stays light: a whistle, a ticket, a polite line. He never hits anyone and cannot be stolen from.
+//   arrest  (§40) within 4 m while you are slow (< 4 m/s) or on foot: he pulls you off any vehicle, gets off his
+//           bike and comes at you with his lathi (baton). Blows every ~0.4 s (6–8 damage); the fourth one puts you
+//           on the ground; then the challan (fine ₹300 per ★), heat resets and he rides back.
+//           Hitting back: he takes 8 points of punches (a jab 1, the combo hook 2) before he goes down (each one +0.5★, flooring him +1★); he gets up
+//           after 6 s angrier. Running further than 30 m sends him back to his bike to chase again.
+//   settle  (§40) E within 3 m of him on foot (or his bike) while he is after you: hand over ₹200 per ★ and he
+//           lets it go (cheaper than the fine, and no beating). Not enough money: he keeps going.
 import * as THREE from 'three';
 import { capsule, capsuleHit } from './collide.js';
 
 const R_VEH = { auto: 1.15, bike: 0.8 };
+const HIT_PH = [0.25, 0.75];
+const _ax = new THREE.Vector3();
 
-export function createPolice({ life, drive, rig, hud, game, audio, cattle, layout }) {
+export function createPolice({ life, drive, rig, hud, game, audio, cattle, layout, world, onHit = () => {} }) {
   const POST = { x: 3.3, z: layout.zMax - 6, yaw: Math.PI };
   const v = life.addPolice(POST.x, POST.z, POST.yaw);
   let heat = 0, mode = 'post', catchT = 0, msgCd = 0, seen = false, chaseT = 0, chaseD = 99;
-  if (!v) return { update() {}, addHeat() {}, reset() {}, get heat() { return 0; }, get mode() { return 'none'; } };
+  if (!v) return { update() {}, addHeat() {}, reset() {}, footTarget() { return null; }, hurtCop() { return 'stagger'; }, bribeHint() { return null; }, bribe() { return false; }, get heat() { return 0; }, get mode() { return 'none'; } };
+  const rider = v.riders[0];
 
-  function setHeat(h) { heat = THREE.MathUtils.clamp(h, 0, 3); hud.setHeat(heat, mode === 'chase'); }
+  // the constable on foot: drawn with the rider's own crowd instance while he is off the bike
+  const cop = { V: rider.V, idx: rider.idx, pos: new THREE.Vector3(), yaw: 0, scale: 1, phase: 0, hp: 8, state: 'off', t: 0, ph: 0, strikes: 0, stag: null, down: false, hidden: false, busy: false, police: true };
+  let onFoot = false, playerDown = 0;
+  // the lathi: a 0.8 m cane in his right hand, swung from over the shoulder down through the blow
+  const baton = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.8, 6).translate(0, 0.4, 0),
+    new THREE.MeshStandardMaterial({ color: '#4a3220', roughness: 0.6 }));
+  baton.castShadow = true; baton.visible = false;
+  if (world) world.add(baton);
+
+  function setHeat(h) { heat = THREE.MathUtils.clamp(h, 0, 3); hud.setHeat(heat, mode === 'chase' || mode === 'arrest'); }
   function addHeat(n, why = '') {
     if (rig.mode !== 'third') return;
     setHeat(heat + n);
-    if (heat >= 1 && mode !== 'chase') {
+    if (heat >= 1 && mode !== 'chase' && mode !== 'arrest') {
       mode = 'chase'; catchT = 0; seen = false; chaseT = 0;
       audio.sfx('whistle');
       hud.toast(`호루라기! 교통경찰이 쫓아옵니다${why ? ` — ${why}` : ''}`, 2.6);
     }
-    hud.setHeat(heat, mode === 'chase');
+    hud.setHeat(heat, mode === 'chase' || mode === 'arrest');
   }
 
   // obstacles to steer around: cows and every other vehicle, as circles
@@ -57,7 +73,6 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     v.z += Math.cos(v.yaw) * v.fwd * dt;
     v.x = THREE.MathUtils.clamp(v.x, -5.2, 5.8);
     v.z = THREE.MathUtils.clamp(v.z, layout.driveZMin ?? layout.zMin - 25, layout.zMax + 12);
-    // push out of other vehicles and cows
     // capsule push-out (collide.js, METHODS §27); he slows a little, never bounces
     const bodies = life.vehicles.filter((o) => o !== v).map((o) => capsule(o.kind, o.x, o.z, o.driven || o.parked ? o.yaw : o.g.rotation.y))
       .concat(cattle ? cattle.cows.map((c) => capsule('cow', c.root.position.x, c.root.position.z, c.root.rotation.y)) : []);
@@ -68,21 +83,153 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     return d;
   }
 
-  function ticket() {
-    const fine = 150 * Math.ceil(heat);
+  // ---- on foot (§40)
+  function dismount() {
+    onFoot = true; v.fwd = 0; v.riders = [];
+    const sx = Math.cos(v.yaw), sz = -Math.sin(v.yaw);           // his right side of the bike
+    cop.pos.set(v.x - sx * 0.7, 0, v.z - sz * 0.7);
+    cop.yaw = v.yaw; cop.state = 'off'; cop.t = 0; cop.ph = 0; cop.strikes = 0; cop.stag = null; cop.down = false; cop.hp = 8;
+    baton.visible = true;
+  }
+  function mount() {
+    onFoot = false; v.riders = [rider]; baton.visible = false; cop.down = false; cop.stag = null;
+  }
+  function release() {                                              // the player gets back up / is let go
+    if (playerDown > 0) { playerDown = 0; }
+    rig.downTilt = 0; rig.locked = false;
+  }
+  function done(msg) {                                              // the matter is closed: he goes back
+    setHeat(0); hud.setHeat(0, false);
+    if (msg) hud.toast(msg, 3.2);
+    if (onFoot) { cop.state = 'back'; cop.t = 0; }
+    mode = 'return'; catchT = 0;
+  }
+  function challan() {
+    const fine = 300 * Math.max(1, Math.ceil(heat));
     game.money = Math.max(0, game.money - fine); hud.setMoney(game.money);
-    hud.toast(`교통경찰: "찰란입니다, 다음엔 조심하세요" 벌금 −₹${fine}`, 3.5);
     audio.sfx('whistle');
+    done(`교통경찰에게 제압당했습니다 — 벌금 −₹${fine}`);
+  }
+  function arrest() {
     const o = drive.vehicle;
     if (o) { drive.exit(true); life.abandon(o, 1.5); }
-    setHeat(0); mode = 'return'; catchT = 0;
+    mode = 'arrest'; dismount();
+    hud.toast('교통경찰: "꼼짝 마!" — 곤봉을 꺼냅니다 (E: 돈 주고 무마)', 2.6);
+  }
+
+  /** the player punches him (melee.js) */
+  function hurtCop(ax, az, dmg) {
+    if (!onFoot || cop.down) return 'block';
+    cop.hp -= dmg;
+    addHeat(0.5);
+    const d = Math.hypot(cop.pos.x - ax, cop.pos.z - az) || 1;
+    if (cop.hp <= 0) {
+      cop.down = true; cop.state = 'down'; cop.t = 0; baton.visible = false;
+      cop.fall = { ux: (cop.pos.x - ax) / d, uz: (cop.pos.z - az) / d, x0: cop.pos.x, z0: cop.pos.z };
+      addHeat(1); hud.toast('경찰을 쓰러뜨렸습니다 — 수배 상승!', 2);
+      return 'down';
+    }
+    cop.stag = { t: 0, ux: (cop.pos.x - ax) / d, uz: (cop.pos.z - az) / d, x0: cop.pos.x, z0: cop.pos.z, dist: dmg > 1 ? 0.45 : 0.22 };
+    return 'stagger';
+  }
+
+  function drawCop(clip, phase, tilt = 0) {
+    cop.V.set(cop.idx, cop.pos, cop.yaw, 1, clip, phase, tilt);
+    // baton in the right hand: raised over the shoulder between blows, whipping down-forward on each hit phase
+    // k: 0 between blows → 1 on each hit phase (a narrow bump, phase distance wrapped to [-0.5, 0.5))
+    const k = clip === 'punch' ? Math.max(...HIT_PH.map((h) => Math.exp(-((((((cop.ph % 1) - h + 1.5) % 1) - 0.5) ** 2) / (2 * 0.07 ** 2))))) : 0;
+    const fx = Math.sin(cop.yaw), fz = Math.cos(cop.yaw), rx = -Math.cos(cop.yaw), rz = Math.sin(cop.yaw);   // forward / his right
+    // rotation about his right axis: + tips the cane backwards. Raised behind the shoulder (+0.6) → chopping
+    // forward-down (−1.7) on the blow; carried hanging (2.7) while he walks or runs
+    const swing = clip === 'punch' ? 0.6 - 2.3 * k : 2.7;
+    const hy = clip === 'punch' ? 1.3 - 0.15 * k : 0.92;
+    _ax.set(rx, 0, rz);
+    baton.position.set(cop.pos.x + rx * 0.26 + fx * (0.1 + 0.3 * k), hy, cop.pos.z + rz * 0.26 + fz * (0.1 + 0.3 * k));
+    baton.quaternion.setFromAxisAngle(_ax, swing);
+    baton.visible = onFoot && !cop.down && tilt < 0.2;
+  }
+
+  function footUpdate(dt) {
+    const p = rig.player.position;
+    cop.t += dt;
+    const dx = p.x - cop.pos.x, dz = p.z - cop.pos.z, d = Math.hypot(dx, dz) || 1e-3;
+    if (cop.state === 'down') {                                      // floored by the player: lies 6 s
+      const u = Math.min(1, cop.t / 0.5), F = cop.fall;
+      cop.pos.x = F.x0 + F.ux * 0.6 * (1 - (1 - u) ** 2); cop.pos.z = F.z0 + F.uz * 0.6 * (1 - (1 - u) ** 2);
+      const up = cop.t > 6 ? Math.min(1, (cop.t - 6) / 0.8) : 0;
+      drawCop('idle', 0.1, 1.45 * u * u * (1 - up));
+      if (up >= 1) { cop.down = false; cop.hp = 8; cop.state = mode === 'arrest' ? 'run' : 'back'; cop.t = 0; hud.toast('교통경찰이 다시 일어납니다', 1.6); }
+      return;
+    }
+    if (cop.stag) {                                                  // rocked by a punch
+      const S = cop.stag; S.t += dt;
+      const u = Math.min(1, S.t / 0.3), push = 1 - (1 - u) ** 2;
+      cop.pos.x = S.x0 + S.ux * S.dist * push; cop.pos.z = S.z0 + S.uz * S.dist * push;
+      drawCop('idle', 0.1, 0.3 * Math.sin(Math.PI * u));
+      if (u >= 1) cop.stag = null;
+      return;
+    }
+    if (cop.state === 'off') {                                       // swings a leg off the bike
+      cop.yaw = Math.atan2(dx, dz);
+      drawCop('idle', 0.2);
+      if (cop.t > 0.6) { cop.state = 'run'; cop.t = 0; }
+      return;
+    }
+    if (cop.state === 'back') {                                      // walks back to his bike and gets on
+      const bx = v.x - Math.cos(v.yaw) * 0.7, bz = v.z + Math.sin(v.yaw) * 0.7;
+      const ex = bx - cop.pos.x, ez = bz - cop.pos.z, e = Math.hypot(ex, ez);
+      if (e < 0.25) { mount(); return; }
+      const st = Math.min(e, 1.5 * dt);
+      cop.pos.x += (ex / e) * st; cop.pos.z += (ez / e) * st; cop.yaw = Math.atan2(ex, ez);
+      cop.phase += (dt * 1.5) / 1.35;
+      drawCop('walk', cop.phase);
+      return;
+    }
+    // run at the player / beat
+    if (playerDown > 0) {                                            // you are on the ground: he stands over you
+      cop.yaw = Math.atan2(dx, dz);
+      drawCop('idle', 0.3);
+      return;
+    }
+    if (d > 30) { cop.state = 'back'; cop.t = 0; mode = 'chase'; return; }   // you got away on foot: back to the bike
+    cop.yaw = Math.atan2(dx, dz);
+    if (d > 1.0) {
+      const run = !!cop.V.clips.run, sp = run ? 4.4 : 2.0, st = Math.min(sp * dt, d - 0.9);
+      cop.pos.x += (dx / d) * st; cop.pos.z += (dz / d) * st;
+      cop.phase += (dt * sp) / (run ? 2.38 : 1.35);
+      cop.ph = 0.08;
+      drawCop(run ? 'run' : 'walk', cop.phase);
+      return;
+    }
+    const prev = cop.ph % 1; cop.ph += dt * 1.25;                   // the fight loop a little faster: lathi blows
+    const now = cop.ph % 1;
+    for (const h of HIT_PH) if (prev < now ? prev < h && h <= now : h > prev || h <= now) blow(d, dx, dz);
+    drawCop(cop.V.clips.punch ? 'punch' : 'idle', cop.ph);
+  }
+  function blow(d, dx, dz) {
+    if (drive.active || d > 1.35) { audio.sfx('swing'); return; }
+    game.health -= 6 + Math.round(Math.random() * 2); game.sinceHit = 0;
+    hud.hit(); audio.sfx('baton'); onHit('heavy');
+    const p = rig.player.position;
+    p.x += (dx / d) * 0.22; p.z += (dz / d) * 0.22; rig.pushOut(p);
+    cop.strikes++;
+    if (cop.strikes >= 4 && game.health > 0) { playerDown = 2.8; rig.locked = true; hud.toast('곤봉에 맞아 쓰러졌습니다', 1.6); }
   }
 
   function update(dt) {
     msgCd -= dt;
     const p = rig.player.position;
+    // the player knocked flat: falls over backwards, lies, gets up as the fine is written
+    if (playerDown > 0) {
+      playerDown -= dt;
+      const u = 2.8 - playerDown;
+      rig.downTilt = 1.4 * Math.min(1, (u / 0.45) ** 2) * (playerDown < 0.6 ? playerDown / 0.6 : 1);
+      if (playerDown <= 0) { release(); if (mode === 'arrest') challan(); }
+    }
+    if (onFoot) footUpdate(dt);
     if (mode === 'chase') {
       if (rig.mode !== 'third') { setHeat(0); mode = 'return'; return; }
+      if (onFoot) { if (cop.state !== 'back') { cop.state = 'back'; } hud.setHeat(heat, true); return; }   // walking back to the bike first
       // far away he rides fast to reach you; heat only drains once he has had you in sight (< 25 m)
       const d = steerTo(p.x, p.z, chaseD > 30 ? 13 : 10, dt);
       chaseD = d;
@@ -91,11 +238,15 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       if (d > 35 && (seen || chaseT > 45)) setHeat(heat - dt / 12);
       if (heat <= 0) { mode = 'return'; hud.toast('따돌렸어요. 교통경찰이 돌아갑니다', 2.2); hud.setHeat(0, false); return; }
       const slow = !drive.active || drive.speed < 4;
-      catchT = d < 2.6 && slow ? catchT + dt : Math.max(0, catchT - dt * 0.5);
-      if (d < 6 && msgCd <= 0) { hud.toast('교통경찰: "잠깐! 세우세요!"', 1.4); msgCd = 6; }
-      if (catchT > 1.2) ticket();
+      catchT = d < 4 && slow ? catchT + dt : Math.max(0, catchT - dt * 0.5);
+      if (d < 7 && msgCd <= 0) { hud.toast('교통경찰: "거기 서!"', 1.4); msgCd = 6; }
+      if (catchT > 0.6) arrest();
+      hud.setHeat(heat, true);
+    } else if (mode === 'arrest') {
+      if (rig.mode !== 'third') { release(); done(); return; }
       hud.setHeat(heat, true);
     } else if (mode === 'return') {
+      if (onFoot) return;                                            // still walking back to the bike
       const d = steerTo(POST.x, POST.z, 7, dt);
       if (d < 0.8) { mode = 'post'; v.x = POST.x; v.z = POST.z; v.yaw = POST.yaw; v.fwd = 0; }
     } else {
@@ -103,9 +254,35 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     }
   }
 
+  // ---- settling (§40): E near him while he is after you
+  const bribePrice = () => 200 * Math.max(1, Math.ceil(heat));
+  function nearHim() {
+    if (mode !== 'chase' && mode !== 'arrest') return false;
+    const p = rig.player.position, at = onFoot && !cop.down ? cop.pos : v;
+    return Math.hypot(p.x - at.x, p.z - at.z) < 3 && !drive.active;
+  }
+
   return {
-    vehicle: v, update, addHeat,
-    reset() { setHeat(0); if (mode === 'chase') mode = 'return'; catchT = 0; hud.setHeat(0, false); },
-    get heat() { return heat; }, get mode() { return mode; },
+    vehicle: v, update, addHeat, hurtCop,
+    /** the constable as a melee target while he is on foot */
+    footTarget() { return onFoot && !cop.down && cop.state !== 'back' ? cop : null; },
+    bribeHint() { return nearHim() ? `E: ₹${bribePrice()} 쥐여주고 무마하기 (벌금 ₹${300 * Math.max(1, Math.ceil(heat))} 대신)` : null; },
+    /** E pressed: true if it was meant for him (handled), false if he is not near */
+    bribe() {
+      if (!nearHim()) return false;
+      const price = bribePrice();
+      if (game.money < price) { hud.toast(`돈이 모자라요 — ₹${price} 필요`, 1.8); return true; }
+      game.money -= price; hud.setMoney(game.money); audio.sfx('buy');
+      release();
+      done(`교통경찰: "…이번만 넘어가지." −₹${price}`);
+      return true;
+    },
+    reset() {
+      setHeat(0); release(); playerDown = 0;
+      if (onFoot) mount();
+      if (mode === 'chase' || mode === 'arrest') mode = 'return';
+      catchT = 0; hud.setHeat(0, false);
+    },
+    get heat() { return heat; }, get mode() { return mode; }, get onFoot() { return onFoot; }, cop,
   };
 }

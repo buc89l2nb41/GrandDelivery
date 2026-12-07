@@ -235,12 +235,52 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   }
   /** punched (METHODS §36): face the attacker, fall over backwards sliding away from them, lie still, get up
    *  and run. `down.t` drives it in update(). */
-  function knock(w, ax, az) {
-    w.goal = null; w.pause = 0; w.resume = false; w.toX = undefined; w.flee = null; w.fight = null;
-    // temper (§37), decided at the first punch: about half the men and a fifth of the women hit back. A fighter
-    // gets up and comes at you; knocked down a third time, they have had enough and run.
+  /** temper (§37), decided at the first punch: about half the men and a fifth of the women hit back */
+  function meet(w) {
     if (w.temper === undefined) w.temper = rng() < (w.V.name.startsWith('crowd_m') ? 0.55 : 0.22);
-    w.hits = (w.hits || 0) + 1;
+    if (w.hp === undefined) w.hp = w.temper ? 4 : 3;
+  }
+  /** a punch lands on w from (ax, az) with dmg 1 (jab) or 2 (the combo's hook) (METHODS §40). Health per person
+   *  (3, fighters 4): above 0 they stagger back and either square up (fighters) or run; at 0 they go down.
+   *  A fighter on guard blocks about a third of the jabs (never a hook). Returns 'block' | 'stagger' | 'down'. */
+  function hurt(w, ax, az, dmg = 1) {
+    meet(w);
+    w.goal = null; w.pause = 0; w.resume = false; w.toX = undefined;
+    if (w.fight && !w.stag && dmg < 2 && w.fight.t > 0.4 && rng() < 0.33) {
+      w.stag = stagger(w, ax, az, 0.1, 0.06, 0.22, 'block');
+      return 'block';
+    }
+    w.hp -= dmg;
+    if (w.hp <= 0) { knock(w, ax, az); return 'down'; }
+    w.flee = null;
+    w.stag = stagger(w, ax, az, dmg > 1 ? 0.55 : 0.3, dmg > 1 ? 0.5 : 0.26, dmg > 1 ? 0.55 : 0.36);
+    return 'stagger';
+  }
+  function stagger(w, ax, az, dist, tilt, dur, kind = 'hit') {
+    w.yaw = Math.atan2(ax - w.pos.x, az - w.pos.z);
+    const d = Math.hypot(w.pos.x - ax, w.pos.z - az) || 1;
+    return { t: 0, dur, dist, tilt, kind, ax, az, ux: (w.pos.x - ax) / d, uz: (w.pos.z - az) / d, x0: w.pos.x, z0: w.pos.z };
+  }
+  /** rocked back: a quick shove away from the hitter with the body tipping back, then upright again; after it a
+   *  fighter squares up (the first time with a shout), anyone else runs */
+  function stagStep(w, dt) {
+    const S = w.stag;
+    S.t += dt;
+    const u = Math.min(1, S.t / S.dur), push = 1 - (1 - Math.min(1, u * 2.2)) ** 2;
+    w.pos.x = S.x0 + S.ux * S.dist * push; w.pos.z = S.z0 + S.uz * S.dist * push;
+    const tilt = S.tilt * Math.sin(Math.PI * Math.min(1, u * 1.15)) * (1 - u * 0.2);
+    const clip = S.kind === 'block' && w.V.clips.punch ? 'punch' : 'idle';
+    w.V.set(w.idx, w.pos, w.yaw, w.scale, clip, clip === 'punch' ? 0.02 : 0.1, Math.max(0, tilt));
+    if (u < 1) return;
+    w.stag = null;
+    if (w.temper) { if (!w.fight) { w.fight = { t: 0, ph: 0 }; if (!w.shouted) { w.shouted = true; hooks.fight(w); } } }
+    else if (!w.fight) w.flee = { t: R(6, 9), delay: 0, ax: S.ax, az: S.az };
+  }
+  function knock(w, ax, az) {
+    meet(w);
+    w.goal = null; w.pause = 0; w.resume = false; w.toX = undefined; w.flee = null; w.fight = null; w.stag = null;
+    // a fighter gets up and comes at you again once; floored a second time, they have had enough and run (§40)
+    w.downs = (w.downs || 0) + 1;
     w.yaw = Math.atan2(ax - w.pos.x, az - w.pos.z);
     const d = Math.hypot(w.pos.x - ax, w.pos.z - az) || 1;
     w.down = { t: 0, ax, az, ux: (w.pos.x - ax) / d, uz: (w.pos.z - az) / d, x0: w.pos.x, z0: w.pos.z, lie: R(2.8, 4.2) };
@@ -248,7 +288,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   /** everyone within radius (except `skip`) looks at (x, z) for a moment, then runs away from it */
   function scare(x, z, radius = 10, skip = null) {
     for (const w of walkers) {
-      if (w === skip || w.hidden || w.busy || w.down || w.fight) continue;
+      if (w === skip || w.hidden || w.busy || w.down || w.fight || w.stag) continue;
       const d = Math.hypot(w.pos.x - x, w.pos.z - z);
       if (d > radius) continue;
       w.goal = null; w.pause = 0; w.resume = false;
@@ -295,7 +335,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       tilt = 1.45 * (1 - ease((D.t - FALL - D.lie) / UP));
     } else {
       w.down = null;
-      if (w.temper && w.hits < 3) { w.fight = { t: 0, ph: 0 }; hooks.fight(w); }
+      if (w.temper && w.downs < 2) { w.hp = 3; w.fight = { t: 0, ph: 0 }; if (!w.shouted) { w.shouted = true; hooks.fight(w); } }
       else w.flee = { t: R(6, 9), delay: 0, ax: D.ax, az: D.az };
       w.standing = false;
       return;
@@ -436,6 +476,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     for (const w of walkers) {
       if (w.hidden) continue;                          // drawn as a vehicle rider instead
       if (w.down) { downStep(w, dt); continue; }       // punched (§36)
+      if (w.stag) { stagStep(w, dt); continue; }       // rocked by a punch (§40)
       if (w.fight) { fightStep(w, dt, player); continue; }   // hitting back (§37)
       if (w.flee) { fleeStep(w, dt); continue; }
       if (w.goal) {                                    // an owner walking back to their vehicle
@@ -527,7 +568,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     if (fleet) fleet.flush();
     for (const V of Object.values(crowd)) V.flush();
   }
-  return { update, vehicles, walkers, crowd, crowdMaterial: mat, steal, alarm, knock, scare, hooks, borrowPassenger, board, release, setThreat, abandon, addPolice,
+  return { update, vehicles, walkers, crowd, crowdMaterial: mat, steal, alarm, knock, hurt, scare, hooks, borrowPassenger, board, release, setThreat, abandon, addPolice,
     set onEvent(f) { onEvent = f; } };
 }
 
