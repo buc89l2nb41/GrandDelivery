@@ -8,6 +8,8 @@ import { RIVER, groundAt, riverFlowAt } from './world.js';
 import { createRubbish, createTrashMats, createSunken } from './rubbish.js';
 import { applyWetness, updateWetness, soak } from './wetness.js';
 import { createFootprints } from './footprints.js';
+import { boat, oars, BOAT } from './boat.js';
+import { armIK, armBonesOf, rotateBoneWorld } from './ik.js';
 
 const Rv = RIVER;
 const MID = (Rv.north + Rv.south) / 2, HALF = (Rv.north - Rv.south) / 2;
@@ -145,27 +147,7 @@ roughnessFactor = mix(roughnessFactor, 0.14, rvOil);       // oil film is glassy
 }
 
 // ------------------------------------------------------------------ boats, pumps, ripples
-const WOODMAT = () => new THREE.MeshStandardMaterial({ color: '#6e4b2c', roughness: 0.85 });
-/** a long wooden country boat: a subdivided box whose width tapers to the ends and whose keel line rises at
- *  bow and stern, plus thwarts (benches). Bow = +z. */
-function boat(setupMaterial) {
-  const g = new THREE.Group();
-  const hull = new THREE.BoxGeometry(1.5, 0.62, 6.2, 4, 2, 16);
-  const p = hull.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), t = Math.abs(z) / 3.1;
-    p.setX(i, x * (1 - 0.88 * t ** 2.2) * (y < 0 ? 0.72 : 1));
-    p.setY(i, y + 0.32 * t ** 3 * (y < 0 ? 1.6 : 1));
-  }
-  hull.computeVertexNormals();
-  const outer = WOODMAT(); setupMaterial(outer);
-  const inner = new THREE.MeshStandardMaterial({ color: '#4a3220', roughness: 0.9 }); setupMaterial(inner);
-  const h = new THREE.Mesh(hull, outer); h.position.y = 0.05; h.castShadow = h.receiveShadow = true;
-  g.add(h);
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.04, 4.2), inner); floor.position.y = 0.2; g.add(floor);
-  for (const z of [-1.9, -0.4, 1.1, 2.2]) { const b = new THREE.Mesh(new THREE.BoxGeometry(1.15 * (1 - 0.6 * (Math.abs(z) / 3.1) ** 2), 0.05, 0.28), outer); b.position.set(0, 0.36, z); b.castShadow = true; g.add(b); }
-  return g;
-}
+// boats: src/boat.js (§74)
 
 function pump(setupMaterial) {
   const g = new THREE.Group();
@@ -356,29 +338,40 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   const PUMPS = [{ x: -9, z: Rv.north + 3.2 }, { x: -12, z: Rv.south - 9 }];
   for (const p of PUMPS) { const o = pump(setupMaterial); o.position.set(p.x, 0, p.z); o.rotation.y = 0.4; group.add(o); }
 
-  // moored boats along both ghats (static), and the ferry
-  for (const [x, z, yaw] of [[-11, Rv.north - Rv.steps * Rv.tread - 3.3, 0.15], [-6.5, Rv.north - Rv.steps * Rv.tread - 3.4, -0.1], [-8, Rv.south + Rv.steps * Rv.tread + 3.3, 3.0]]) {
-    const b = boat(setupMaterial); b.position.set(x, Rv.water - 0.28, z); b.rotation.y = yaw; b.userData.ph = x; group.add(b);
-  }
+  // moored boats along both ghats (static), and the ferry. §74: each its own painted band; they float with the
+  // waterline 0.15 m up the hull (BOAT.float) and a plank deck above it, so the river never shows inside them
+  const PAINTS = ['#2f6f9a', '#8a3b2e', '#3f8f6a'];
+  [[-11, Rv.north - Rv.steps * Rv.tread - 3.3, 0.15], [-6.5, Rv.north - Rv.steps * Rv.tread - 3.4, -0.1], [-8, Rv.south + Rv.steps * Rv.tread + 3.3, 3.0]].forEach(([x, z, yaw], i) => {
+    const b = boat(setupMaterial, PAINTS[i]); b.position.set(x, Rv.water + BOAT.float, z); b.rotation.y = yaw; b.userData.ph = x; group.add(b);
+  });
+  // the ferry's moorings (§74): the boat lies with its stern against the submerged steps (stern tip 0.4 m past the
+  // waterline), and the ferryman waits on the last dry step beside it ('wait')
   const DOCK = {
-    N: { x: 4.2, z: Rv.north - Rv.steps * Rv.tread - 3.3, yaw: Math.PI },      // bow toward the far bank
-    S: { x: 1.2, z: Rv.south + Rv.steps * Rv.tread + 3.3, yaw: 0 },
+    N: { x: 4.2, z: Rv.north - 6.1, yaw: Math.PI, wait: { x: 5.1, z: Rv.north - 2.2 } },     // bow toward the far bank
+    S: { x: 1.2, z: Rv.south + 6.1, yaw: 0, wait: { x: 2.1, z: Rv.south + 2.2 } },
   };
-  const ferry = { root: boat(setupMaterial), side: 'N', moving: false, u: 0, dur: 30, rider: false, from: null, to: null, called: false, strokeT: 0 };
-  ferry.root.position.set(DOCK.N.x, Rv.water - 0.28, DOCK.N.z);
+  const ferry = { root: boat(setupMaterial, '#3f8f8a'), side: 'N', moving: false, u: 0, dur: 30, rider: false, from: null, to: null, called: false, strokeT: 0 };
+  ferry.root.position.set(DOCK.N.x, Rv.water + BOAT.float, DOCK.N.z);
   ferry.root.rotation.y = DOCK.N.yaw;
   group.add(ferry.root);
+  // the ferryman rows sitting on the second thwart (z −0.4) facing the stern, a pair of oars on thole pins
+  // 0.3 m sternward of him; the passenger sits on the stern thwart (z −1.9) facing the bow, so you face him
+  const ROW = { z: -0.4, pins: -0.56 };
+  const oarSet = oars(setupMaterial, ROW.pins);
+  for (const pin of oarSet.pins) ferry.root.add(pin);
+  oarSet.set(-1.42, -0.04);                                // shipped: laid back along the hull, blades toward the stern
+  const arms = boatman ? armBonesOf(boatman.root) : [];
+  const spine = boatman ? boatman.root.getObjectByName('spine_02') : null;
+  // the crowd model's sit clip has the pelvis right over the root, 0.53 m up (measured): pelvis just behind the
+  // middle of the thwart (top 0.385), the shoulders then 0.45 m from the oar handles through the whole stroke
+  const ROWER_AT = new THREE.Vector3(0, -0.03, ROW.z + 0.05);
+  const man = { state: 'wait', side: 'N', t: 0, path: null, talk: false, shown: false, rowT: 0, after: null };
   if (boatman) {
-    boatman.root.position.set(0, 0.22, -2.3);
-    boatman.play('sit', 0);
-    ferry.root.add(boatman.root);
-    const oar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 3.2, 6), new THREE.MeshStandardMaterial({ color: '#b08a55', roughness: 0.8 }));
-    setupMaterial(oar.material);
-    oar.position.set(0.55, 0.5, -2.0); oar.rotation.set(0.9, 0, -0.35);
-    ferry.root.add(oar); ferry.oar = oar;
+    group.add(boatman.root);
+    placeWaiting();
   }
   const FARE = 30;
-  const SEAT = new THREE.Vector3(0, 0.0, 0.7);
+  const SEAT = new THREE.Vector3(0, 0.0, -1.95);          // pelvis over the stern thwart (z −1.9), facing the bow
 
   // swimmer state
   const st = { swallow: 0, retchT: 0, retchLock: false, dryT: 0, lastRetch: -99, dive: 0, diveV: 0, sub: 0, bubbleT: 0, diveTold: false, surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
@@ -399,10 +392,61 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   const nearDock = (side, r = 6) => { const d = dockOf(side), p = P(); return Math.hypot(p.x - d.x, p.z - d.z) < r && Math.abs(p.y - Rv.water) < 1.6 && !st.swim; };
   const nearPump = () => PUMPS.find((q) => Math.hypot(P().x - q.x, P().z - q.z) < 1.8);
 
+  // ---- the ferryman (§74). He waits on the last dry step beside the moored boat. Walk up to him and E to talk:
+  // he greets you and the card shows the fare; E again pays and you sit in the stern while he walks down the steps
+  // into the boat (two straight walks: to the stern deck, to his thwart), sits, unships the oars and rows you
+  // across; at the far side he gets out the same way and waits there. From the other bank E at the empty
+  // mooring calls him: he rows the empty boat over. The boat only moves while he is sitting at the oars.
+  const wpos = new THREE.Vector3();
+  const toGroup = (local) => group.worldToLocal(ferry.root.localToWorld(local.clone()));   // a new vector: path points are kept
+  function waitAt(side) { const w = DOCK[side].wait; return new THREE.Vector3(w.x, groundAt(w.x, w.z), w.z); }
+  function placeWaiting() {
+    const w = waitAt(man.side);
+    boatman.root.position.copy(w);
+    boatman.root.rotation.set(0, DOCK[man.side].yaw + Math.PI, 0);   // looking up the steps
+    boatman.play('idle', 0.3);
+    man.state = 'wait';
+  }
+  /** walk along points (group space), then call done */
+  function walk(points, done) {
+    group.attach(boatman.root);
+    man.state = 'walk'; man.path = { pts: points, k: 0, t: 0, done, from: boatman.root.position.clone() };
+    boatman.play('walk', 0.2);
+  }
+  function walkStep(dt) {
+    const P0 = man.path, a = P0.k === 0 ? P0.from : P0.pts[P0.k - 1], b = P0.pts[P0.k];
+    const len = Math.max(0.05, Math.hypot(b.x - a.x, b.z - a.z)), dur = len / 1.3;
+    P0.t += dt;
+    const u = Math.min(1, P0.t / dur);
+    boatman.root.position.lerpVectors(a, b, u);
+    boatman.root.rotation.set(0, Math.atan2(b.x - a.x, b.z - a.z), 0);
+    if (u >= 1) { P0.k++; P0.t = 0; if (P0.k >= P0.pts.length) { man.path = null; P0.done(); } }
+  }
+  function sitDown() {
+    ferry.root.attach(boatman.root);
+    boatman.root.position.copy(ROWER_AT);
+    boatman.root.rotation.set(0, Math.PI, 0);                      // facing the stern
+    boatman.play('sit', 0.3);
+    man.state = 'row'; man.rowT = 0;
+  }
+  function board(then) {
+    if (!boatman) { then(); return; }
+    man.talk = false; showCard(false);
+    walk([toGroup(new THREE.Vector3(0, BOAT.deckY, -2.75)), toGroup(new THREE.Vector3(0, BOAT.deckY, ROW.z - 0.35))], () => { sitDown(); then(); });
+  }
+  function alight() {
+    if (!boatman) return;
+    man.side = ferry.side;
+    walk([toGroup(new THREE.Vector3(0, BOAT.deckY, -2.75)), waitAt(man.side)], () => { placeWaiting(); oarSet.set(-1.42, -0.04); });
+  }
   function startCrossing(withRider) {
     const from = ferry.side, to = from === 'N' ? 'S' : 'N';
-    Object.assign(ferry, { moving: true, u: 0, from: dockOf(from), to: dockOf(to), toSide: to, rider: withRider, yaw0: ferry.root.rotation.y });
+    Object.assign(ferry, { rider: withRider || ferry.rider, boarding: true });
     if (withRider) { rig.locked = true; rig.camYaw = ferry.root.rotation.y + Math.PI; }
+    board(() => {
+      ferry.boarding = false;
+      Object.assign(ferry, { moving: true, u: 0, from: dockOf(from), to: dockOf(to), toSide: to, yaw0: ferry.root.rotation.y });
+    });
   }
   function land() {
     const d = dockOf(ferry.side);
@@ -413,16 +457,27 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     st.vy = 0; st.swim = false;
     if (avatar) { avatar.root.rotation.x = 0; avatar.root.position.set(0, 0, 0); }
   }
+  const nearMan = () => boatman && man.state === 'wait' && !st.swim && boatman.root.position.distanceTo(wpos.set(P().x, P().y, P().z)) < 2.4;
+  function showCard(on) {
+    if (on) {
+      hud.offer({ who: '뱃사공', title: '나룻배 — 강 건너기', hi: '"나마스테! 건너편 가트까지 모셔다 드릴게요."',
+        desc: `배는 뱃사공이 노를 저어 몰아요. 고물(뒤쪽)에 앉아 강을 구경하면 돼요. 약 ${ferry.dur}초.`,
+        need: `₹${FARE}`, needOk: game.money >= FARE, needHow: '돈이 모자라요', pay: ferry.side === 'N' ? '건너편 가트 (남쪽)' : '건너편 가트 (북쪽)',
+        color: '#4fb3a9', labels: ['뱃삯', '도착'], go: game.money >= FARE ? `E  타기 (₹${FARE})` : '뱃삯이 모자라요' });
+      man.shown = true;
+    } else if (man.shown) { hud.offer(null); man.shown = false; }
+  }
 
   /** HUD hint for E near a pump / the ferry (null if nothing) */
   function hint() {
     if (rig.mode !== 'third' || drive.active) return null;
-    if (ferry.rider) return `나룻배로 건너는 중… (${Math.ceil((1 - ferry.u) * ferry.dur)}초)`;
+    if (ferry.rider) return ferry.boarding ? '뱃사공이 배에 오르고 있어요…' : `나룻배로 건너는 중… 뱃사공이 노를 저어요 (${Math.ceil((1 - ferry.u) * ferry.dur)}초)`;
     if (nearPump()) return game.toxic > 1 ? 'E: 손펌프로 씻기 (오염 제거)' : '손펌프 — 강에 들어갔다 오면 여기서 씻어요';
+    if (nearMan()) return man.talk ? `E: 나룻배 타기 ₹${FARE}` : 'E: 뱃사공에게 말 걸기';
     for (const side of ['N', 'S']) {
       if (!nearDock(side)) continue;
-      if (ferry.side === side && !ferry.moving) return `E: 나룻배 타기 ₹${FARE} (강 건너기 ${ferry.dur}초)`;
-      if (!ferry.moving) return 'E: 뱃사공 부르기 (건너편에 있어요)';
+      if (ferry.side === side && !ferry.moving && man.state === 'wait') return '뱃사공에게 다가가 말을 걸어 보세요';
+      if (ferry.side !== side && !ferry.moving && man.state === 'wait') return 'E: 뱃사공 부르기 (건너편에 있어요)';
       return '나룻배가 오고 있어요…';
     }
     return null;
@@ -436,16 +491,53 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       hud.toast('펌프 물로 강물을 씻어냈어요', 1.8);
       return;
     }
-    for (const side of ['N', 'S']) {
-      if (!nearDock(side) || ferry.moving) continue;
-      if (ferry.side !== side) { ferry.called = true; startCrossing(false); hud.toast('뱃사공: "갑니다, 기다려요!"', 2); return; }
-      if (game.money < FARE) { hud.toast('뱃삯이 모자라요', 1.4); return; }
+    if (nearMan()) {
+      e.questHandled = true;
+      if (!man.talk) {                                              // talk: he turns to you and names the fare
+        man.talk = true; boatman.play('chat', 0.3); audio.sfx('ping');
+        hud.toast('뱃사공: "나마스테! 건너편까지 30루피요."', 2.2);
+        return;
+      }
+      if (game.money < FARE) { hud.toast('뱃사공: "30루피는 있어야 해요."', 1.8); return; }
       game.money -= FARE; hud.setMoney(game.money); audio.sfx('buy');
       startCrossing(true);
-      hud.toast('뱃사공: "앉으세요, 천천히 건너요"', 2.2);
+      hud.toast('뱃사공: "고물에 앉으세요. 천천히 건너요."', 2.2);
       return;
     }
+    for (const side of ['N', 'S']) {
+      if (!nearDock(side) || ferry.moving || man.state !== 'wait') continue;
+      if (ferry.side !== side) { e.questHandled = true; ferry.called = true; startCrossing(false); hud.toast('뱃사공: "갑니다, 기다려요!"', 2); return; }
+    }
   });
+
+  // rowing (§74): one stroke every 2.2 s. The drive (45 %) sweeps the blades from the bow side (+0.55 rad) to
+  // the stern side (−0.3) buried (dip up to 0.26: the blade 0.1 below the surface), the recovery brings them
+  // back just clear of the water (0.08). He leans toward the stern to reach at the catch and back at the finish (spine_02 turned about the
+  // boat's beam axis) and his wrists are put on the handles by two-bone IK, elbows out and down.
+  const _ax = new THREE.Vector3(), _q = new THREE.Quaternion(), _pole = new THREE.Vector3(), _h = new THREE.Vector3();
+  function rowPose(dt, active) {
+    if (!boatman || man.state !== 'row') return;
+    let phi = -1.42, psi = -0.04, lean = 0;
+    if (active) {
+      man.rowT += dt;
+      const c = (man.rowT / 2.2) % 1, D = 0.45;
+      if (c < D) { const u = c / D; phi = 0.125 + 0.425 * Math.cos(Math.PI * u); psi = 0.08 + 0.18 * Math.sin(Math.PI * u) ** 0.4; lean = 0.32 - 0.5 * (1 - Math.cos(Math.PI * u)) / 2; }
+      else { const u = (c - D) / (1 - D); phi = 0.125 - 0.425 * Math.cos(Math.PI * u); psi = 0.08; lean = -0.18 + 0.5 * (1 - Math.cos(Math.PI * u)) / 2; }
+      // the blades going in: a ring and a splash at each
+      if (c < man.lastC) for (const pin of oarSet.pins) { pin.userData.arm.localToWorld(_h.set(1.8, 0, 0)); group.worldToLocal(_h); ripples.spawn(_h.x, _h.z, 0.6, 1.4); splash.burst(_h.x, _h.z, 0.12); }
+      man.lastC = c;
+    }
+    oarSet.set(phi, psi);
+    if (!active) return;
+    ferry.root.updateMatrixWorld(true);
+    ferry.root.getWorldQuaternion(_q);
+    if (spine) rotateBoneWorld(spine, _ax.set(1, 0, 0).applyQuaternion(_q), -lean);   // + lean = toward the stern
+    arms.forEach((bones, i) => {
+      const s = i === 0 ? -1 : 1;                                   // his left ('l', +x) is the boat's −x: he faces the stern
+      oarSet.handle(i === 0 ? 0 : 1, _h);
+      armIK(bones, _h, _pole.set(s, -0.6, 0.3).applyQuaternion(_q));
+    });
+  }
 
   function updateFerry(dt, t) {
     const b = ferry.root;
@@ -459,19 +551,31 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       const turn = THREE.MathUtils.smoothstep(u, 0, 0.12);
       const head = Math.atan2(B.x - A.x + Math.cos(Math.PI * s) * 5.5 * Math.PI, B.z - A.z);   // path tangent
       let dy = head - ferry.yaw0; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      b.rotation.y = ferry.yaw0 + dy * turn;
+      // and turned round at the end, so the stern lies against the steps again
+      const yawEnd = B.yaw; let de = yawEnd - head; de = Math.atan2(Math.sin(de), Math.cos(de));
+      b.rotation.y = ferry.yaw0 + dy * turn + de * THREE.MathUtils.smoothstep(u, 0.86, 1);
       b.position.x = x; b.position.z = z;
-      if ((ferry.strokeT -= dt) <= 0) { ferry.strokeT = 2.2; ripples.spawn(x + 0.8, z, 0.8, 1.6); }
-      if (ferry.oar) ferry.oar.rotation.x = 0.9 + Math.sin(t * 2.8) * 0.25;
       if (u >= 1) {
         ferry.moving = false; ferry.side = ferry.toSide;
-        if (ferry.rider) { land(); hud.toast('건너편에 도착했어요', 1.6); audio.sfx('ping'); }
-        else if (ferry.called) { ferry.called = false; hud.toast('나룻배가 도착했어요 — E로 타기', 2); }
+        if (ferry.rider) { land(); hud.toast('건너편에 도착했어요 — 뱃사공: "조심히 내리세요"', 1.8); audio.sfx('ping'); }
+        else if (ferry.called) { ferry.called = false; hud.toast('나룻배가 도착했어요 — 뱃사공에게 말을 걸어 타세요', 2.2); }
+        alight();
       }
     }
-    b.position.y = Rv.water - 0.28 + Math.sin(t * 1.3) * 0.03;
+    b.position.y = Rv.water + BOAT.float + Math.sin(t * 1.3) * 0.03;
     b.rotation.z = Math.sin(t * 1.1) * 0.025;
-    if (boatman) boatman.mixer.update(dt);
+    if (boatman) {
+      if (man.state === 'walk') walkStep(dt);
+      if (man.state === 'wait') {
+        // looks at you when you come close; talking, he turns to you; walk off and the talk ends
+        const p = P(), d = Math.hypot(p.x - boatman.root.position.x, p.z - boatman.root.position.z);
+        if (d < 7) { const want = Math.atan2(p.x - boatman.root.position.x, p.z - boatman.root.position.z); let dd = want - boatman.root.rotation.y; dd = Math.atan2(Math.sin(dd), Math.cos(dd)); boatman.root.rotation.y += dd * Math.min(1, dt * 4); }
+        if (man.talk && (d > 3.5 || rig.mode !== 'third' || drive.active)) { man.talk = false; boatman.play('idle', 0.3); }
+        showCard(man.talk && d <= 3.5);
+      } else showCard(false);
+      boatman.mixer.update(dt);
+      rowPose(dt, ferry.moving);
+    }
     if (ferry.rider) {
       const v = SEAT.clone().applyEuler(b.rotation).add(b.position);
       P().copy(v);
@@ -550,7 +654,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       ripples.update(dt);
     }
     // moored boats bob
-    for (const o of group.children) if (o.userData.ph !== undefined) o.position.y = Rv.water - 0.28 + Math.sin(t * 1.2 + o.userData.ph) * 0.025;
+    for (const o of group.children) if (o.userData.ph !== undefined) o.position.y = Rv.water + BOAT.float + Math.sin(t * 1.2 + o.userData.ph) * 0.025;
     updateFerry(dt, t);
     underwater(camera.position.y < Rv.water - 0.03 && camera.position.z < Rv.north && camera.position.z > Rv.south, t);
     splash.update(dt, innerHeight * Math.min(devicePixelRatio, 1.5));
@@ -760,5 +864,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     get retchPhase() { return st.retchT > 0 ? ((RETCH_DUR - st.retchT) / RETCH_LOOP) % 1 : -1; },
     get wet() { return st.wet; },
     get riding() { return ferry.rider; },
+    /** next to the waiting ferryman: E is his (main.js leaves it alone) */
+    get atFerryman() { return nearMan(); },
   };
 }

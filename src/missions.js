@@ -375,8 +375,9 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
         const d = Math.hypot(P().x - J.giverAt.x, P().z - J.giverAt.z);
         if (d < bd) { bd = d; best = J; }
       }
+      if (best) hud.offer(offerFor(best));
+      else if (offer) hud.offer(null);             // only its own card: the ferryman shares the slot (§74)
       offer = best;
-      hud.offer(best ? offerFor(best) : null);
       return;
     }
     if (offer) { offer = null; hud.offer(null); }

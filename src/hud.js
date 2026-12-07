@@ -139,15 +139,16 @@ export function createHUD() {
     offer(o) {
       const el = q('.offer');
       if (!o) { el.classList.remove('show'); this._offerKey = null; return; }
-      const key = o.title + o.needOk + (o.best || '');
+      const key = o.title + o.needOk + (o.best || '') + (o.go || '') + (o.pay || '');
+      const [needL, payL] = o.labels || ['조건', '보상'];   // the ferryman's card: fare / destination (§74)
       if (this._offerKey !== key) {
         this._offerKey = key;
         el.style.borderLeftColor = o.color;
         el.innerHTML = `<div class="who">${o.who}</div><div class="title" style="color:${o.color}">${o.title}</div><div class="hi">${o.hi}</div>`
           + `<div class="desc">${o.desc}</div>`
-          + `<div class="row">조건: <b class="${o.needOk ? 'ok' : 'no'}">${o.need}${o.needOk ? ' ✓' : ''}</b>${o.needOk ? '' : ` — ${o.needHow}`}</div>`
-          + `<div class="row">보상: <b>${o.pay}</b>${o.best ? ` · 최고 기록 <b>${o.best}</b>` : ''}</div>`
-          + `<div class="go${o.needOk ? '' : ' off'}">${o.needOk ? 'E  수락하기' : '조건을 맞추고 E'}</div>`;
+          + `<div class="row">${needL}: <b class="${o.needOk ? 'ok' : 'no'}">${o.need}${o.needOk ? ' ✓' : ''}</b>${o.needOk ? '' : ` — ${o.needHow}`}</div>`
+          + `<div class="row">${payL}: <b>${o.pay}</b>${o.best ? ` · 최고 기록 <b>${o.best}</b>` : ''}</div>`
+          + `<div class="go${o.needOk ? '' : ' off'}">${o.go || (o.needOk ? 'E  수락하기' : '조건을 맞추고 E')}</div>`;
       }
       el.classList.add('show');
     },

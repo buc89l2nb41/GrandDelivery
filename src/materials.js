@@ -17,7 +17,7 @@ export function initLoaders(renderer) {
 
 // Loads /tex/<file>.ktx2 and assigns it to material[slot] when ready.
 const texCache = new Map();
-function assignTex(material, slot, file, srgb) {
+export function assignTex(material, slot, file, srgb) {
   const run = () => {
     if (!texCache.has(file)) {
       texCache.set(file, new Promise((res, rej) => loaders.ktx2.load(`/tex/${file}.ktx2`, (t) => {

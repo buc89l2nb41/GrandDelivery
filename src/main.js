@@ -31,6 +31,7 @@ import { createRiver } from './river.js';
 import { createBlood, VOMIT } from './blood.js';
 import { createWorldMap } from './worldmap.js';
 import { RIVER, groundAt } from './world.js';
+import { armIK } from './ik.js';
 
 // ---------- tunable look (defaults = current best match to the reference mood) ----------
 const params = {
@@ -548,6 +549,7 @@ function interactHint() {
   if (rig.mode !== 'third' || drive.active) return null;
   const bribe = police.bribeHint();
   if (bribe) return bribe;
+  if (river.atFerryman) return river.hint();
   const p = rig.player.position;
   if (Math.hypot(p.x - CHAI.x, p.z - CHAI.z) < 2.2) return `E: 차이 한 잔 ₹${CHAI.price} (체력 +${CHAI.heal})`;
   if (nearCow()) return 'E: 소 쓰다듬기';
@@ -555,7 +557,7 @@ function interactHint() {
 }
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyE' || e.repeat || rig.mode !== 'third' || drive.active || pause.open || interactCd > 0) return;
-  if (e.questHandled || missions.offer) return;          // E at a quest giver takes the job (§66)
+  if (e.questHandled || missions.offer || river.atFerryman) return;   // E at a quest giver takes the job (§66), at the ferryman is his (§74)
   // the constable after you, within 3 m: pay him off (§40) — works even while you lie on the ground
   if (police.bribe()) { interactCd = 0.8; return; }
   const p = rig.player.position;
@@ -749,26 +751,7 @@ const _mh = new THREE.Vector3(), _mp = new THREE.Vector3();
 const IK = { S: new THREE.Vector3(), E: new THREE.Vector3(), H: new THREE.Vector3(), T: new THREE.Vector3(), P: new THREE.Vector3(),
   d: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), q: new THREE.Quaternion(), qw: new THREE.Quaternion(), qp: new THREE.Quaternion(), cq: new THREE.Quaternion() };
 const armBones = avatar ? ['l', 'r'].map((s) => ['upperarm_', 'lowerarm_', 'hand_'].map((n) => avatar.root.getObjectByName(n + s))) : [];
-function turnBone(bone, from, to) {
-  IK.q.setFromUnitVectors(from.normalize(), to.normalize());
-  bone.getWorldQuaternion(IK.qw).premultiply(IK.q);
-  bone.parent.getWorldQuaternion(IK.qp);
-  bone.quaternion.copy(IK.qp.invert().multiply(IK.qw));
-  bone.updateMatrixWorld(true);
-}
-function armIK([up, lo, hand], T, pole) {
-  if (!up || !lo || !hand) return;
-  const { S, E, H, d, a, b, P } = IK;
-  up.getWorldPosition(S); lo.getWorldPosition(E); hand.getWorldPosition(H);
-  const la = S.distanceTo(E), lb = E.distanceTo(H);
-  d.subVectors(T, S); const dist = THREE.MathUtils.clamp(d.length(), 0.05, (la + lb) * 0.999); d.normalize();
-  const x = (la * la - lb * lb + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, la * la - x * x));
-  P.copy(pole).addScaledVector(d, -pole.dot(d)).normalize();
-  const elbow = a.copy(S).addScaledVector(d, x).addScaledVector(P, h);
-  turnBone(up, b.subVectors(E, S), elbow.sub(S));
-  lo.getWorldPosition(E); hand.getWorldPosition(H);
-  turnBone(lo, a.subVectors(H, E), b.subVectors(T, E));
-}
+// turnBone / armIK: src/ik.js
 const _ht = new THREE.Vector3(), _hp = new THREE.Vector3();
 function gripHump(cow) {
   const hb = cow && (cow.humpBone || (cow.humpBone = cow.root.getObjectByName('hump')));
