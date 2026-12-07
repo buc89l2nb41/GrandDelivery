@@ -527,6 +527,20 @@ function updateGodRays() {
   u.uAspect.value = camera.aspect;
 }
 
+// first person (§46): after this frame's animation, put the camera at the avatar's eyes — the head bone, 8 cm up
+// and 13 cm forward along the view (in front of the face, so the near plane cuts the head away) — and keep the
+// shake. The rig (controls.js) already turned the body to the view and set the camera's rotation.
+const headBone = avatar ? avatar.root.getObjectByName('head') : null;
+const _eye = new THREE.Vector3();
+function placeEye() {
+  if (!rig.firstPerson || rig.mode !== 'third' || !headBone || !rig.player.visible && !drive.active) return;
+  headBone.getWorldPosition(_eye);
+  camera.parent.worldToLocal(_eye);
+  _eye.y += 0.08;
+  _eye.x -= Math.sin(rig.camYaw) * Math.cos(rig.camPitch) * 0.13; _eye.z -= Math.cos(rig.camYaw) * Math.cos(rig.camPitch) * 0.13;
+  camera.position.copy(_eye);
+  if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake * 0.5; camera.position.y += (Math.random() - 0.5) * shake * 0.5; }
+}
 let lastMoney = game.money;
 const RADIO = { x: -5.0, z: 29.5 };          // a small radio at the chai corner
 const _qInv = new THREE.Quaternion();
@@ -549,7 +563,7 @@ function frame() {
   river.pre();
   rig.update(dt);
   // speed FOV + crash shake (METHODS §24.3): only the chase/follow cameras, whose position is rebuilt each frame
-  const fovWant = baseFov + (drive.active ? 10 * Math.min(1, drive.speed / 16) : rig.moveSpeed > 3 ? 3 : 0);
+  const fovWant = baseFov + (rig.firstPerson ? 22 : 0) + (drive.active ? 10 * Math.min(1, drive.speed / 16) : rig.moveSpeed > 3 ? 3 : 0);
   if (Math.abs(camera.fov - fovWant) > 0.01) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
   if (shake > 0 && rig.mode === 'third') {
     camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake;
@@ -565,6 +579,7 @@ function frame() {
     playerVisual.set(0, origin, 0, 1, walkPhase, rig.moveSpeed > 0 ? Math.min(1, rig.moveSpeed / 2.2) : 0, 0);
     playerVisual.flush();
   }
+  placeEye();
   if (params.trainRunning) {
     train.position.z -= params.trainSpeed * dt;
     if (train.position.z + train.userData.length < LAYOUT.zMin - 200) train.position.z = LAYOUT.zMax + 120;

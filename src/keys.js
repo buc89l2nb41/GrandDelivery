@@ -6,7 +6,7 @@
 export const ACTIONS = [
   ['forward', 'KeyW', '앞으로 / 가속'], ['back', 'KeyS', '뒤로 / 브레이크'], ['left', 'KeyA', '왼쪽'], ['right', 'KeyD', '오른쪽'],
   ['run', 'ShiftLeft', '달리기'], ['vehicle', 'KeyF', '차량 타기·내리기'], ['horn', 'KeyG', '경적'], ['use', 'KeyE', '상호작용 (차이·소·배·펌프)'],
-  ['abandon', 'KeyX', '미션 포기'], ['retry', 'KeyR', '다시 도전'], ['camera', 'KeyV', '카메라 시점 바꾸기 (기본·근접·멀리)'],
+  ['abandon', 'KeyX', '미션 포기'], ['retry', 'KeyR', '다시 도전'], ['camera', 'KeyV', '카메라 시점 바꾸기 (기본·근접·멀리·1인칭)'],
   ['jump', 'Space', '점프'], ['map', 'KeyM', '전체 지도'], ['attack', 'KeyQ', '때리기 (마우스 클릭이 기본)'],
 ];
 const DEFAULT = Object.fromEntries(ACTIONS.map(([a, c]) => [a, c]));

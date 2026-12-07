@@ -16,6 +16,9 @@ export const VIEWS = [
   { name: '기본', dist: 4.2, side: 0.6, h: 1.6, car: 1 },
   { name: '어깨 너머 (근접)', dist: 2.4, side: 0.5, h: 1.78, car: 0.75 },
   { name: '멀리', dist: 7.2, side: 0, h: 1.9, car: 1.45 },
+  // first person (§46): the eye rides the avatar's head bone (main.js placeEye, after the animation); here only a
+  // fallback position, and on foot the body turns to face where you look
+  { name: '1인칭', fp: true, dist: 0, side: 0, h: 1.62, car: 1 },
 ];
 
 export class CameraRig {
@@ -144,6 +147,8 @@ export class CameraRig {
     }
   }
 
+  get firstPerson() { return !!VIEWS[this.view].fp; }
+
   /** V: next character camera view; returns its name (main.js toasts it) */
   cycleView() {
     this.view = (this.view + 1) % VIEWS.length;
@@ -259,8 +264,8 @@ export class CameraRig {
         this.camYaw += d * Math.min(1, dt * 2.5);
         this.camPitch += (-0.16 - this.camPitch) * Math.min(1, dt * 2);
       }
-      const dist = (v.kind === 'auto' ? 6.2 : 5.0) * this.vc;
-      const pivot = new THREE.Vector3(v.x, 1.7, v.z);
+      const dist = this.firstPerson ? 0.01 : (v.kind === 'auto' ? 6.2 : 5.0) * this.vc;
+      const pivot = new THREE.Vector3(v.x, this.firstPerson ? 1.45 : 1.7, v.z);
       const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch));
       this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, dist, dt));
       this.camera.position.y = Math.max(0.5, this.camera.position.y);
@@ -274,22 +279,30 @@ export class CameraRig {
       const mv = this.locked ? fwd.set(0, 0, 0) : fwd.multiplyScalar(a.f).addScaledVector(right, a.r);
       this.moveSpeed = mv.lengthSq() > 0 ? (a.fast ? vRun : vWalk) : 0;
       this.player.rotation.z = 0;   // drive.js leans the rider with the bike
+      if (this.firstPerson) {                      // first person: the body faces the view, you strafe
+        let d = this.camYaw + Math.PI - this.player.rotation.y;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        this.player.rotation.y += d * Math.min(1, dt * 12);
+      }
       if (mv.lengthSq() > 0) {
         mv.normalize();
         this.player.position.addScaledVector(mv, sp);
         this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, ...this.bounds(this.player.position.z));
         this.pushOut(this.player.position);
-        const target = Math.atan2(mv.x, mv.z); // character model faces +z
-        let d = target - this.player.rotation.y;
-        d = Math.atan2(Math.sin(d), Math.cos(d));
-        this.player.rotation.y += d * Math.min(1, dt * 10);
+        if (!this.firstPerson) {
+          const target = Math.atan2(mv.x, mv.z); // character model faces +z
+          let d = target - this.player.rotation.y;
+          d = Math.atan2(Math.sin(d), Math.cos(d));
+          this.player.rotation.y += d * Math.min(1, dt * 10);
+        }
       }
       const right2 = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).multiplyScalar(this.vs); // over-the-shoulder
       const pivot = this.player.position.clone().add(new THREE.Vector3(0, this.vh, 0)).add(right2);
       const bx = this.bounds(pivot.z);
       pivot.x = THREE.MathUtils.clamp(pivot.x, bx[0], bx[1] + 1);
       const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch));
-      this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, this.vd, dt));
+      if (this.firstPerson) this.camera.position.copy(this.player.position).y += this.vh;   // main.js moves it to the eyes
+      else this.camera.position.copy(pivot).addScaledVector(dir, this.boomLength(pivot, dir, this.vd, dt));
       this.camera.position.y = Math.max(this.floorAt(this.camera.position.x, this.camera.position.z) + 0.4, this.camera.position.y);
       this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
     }
