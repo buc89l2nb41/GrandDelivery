@@ -1,4 +1,4 @@
-# GTAIndia 히어로 씬 — 구현 방법 정리
+# GrandDelivery 히어로 씬 — 구현 방법 정리
 
 인도 소도시 거리(약 190 m)를 Three.js로 "잘 만든 실사풍"으로 구현하면서 쓴 방법을 모은 문서입니다.
 모든 작업은 코드, 스크립트, 헤드리스 Blender, CC0 에셋으로 했고, 사람이 모델링 툴을 직접 만지지 않았습니다.
@@ -354,11 +354,11 @@ PolyHaven API ─ph_models.py─▶ assets_src/ph_raw/<id>/*.gltf
 
 ### 18.1 준비 (한 번만)
 - MPFB 2.0.18 확장과 MakeHuman CC0 시스템 에셋을 별도 사용자 폴더에 설치했습니다.
-  - 확장: `D:/Claude/GTAIndia/_blender_user/extensions/user_default/mpfb`
+  - 확장: `D:/Claude/GrandDelivery/_blender_user/extensions/user_default/mpfb`
   - 에셋: `.../extensions/.user/user_default/mpfb/data/{clothes,hair,proxymeshes,skins,eyes,...}`
 - 실행할 때는 항상 이렇게 합니다(평소 Blender 설정을 건드리지 않음).
   ```
-  export BLENDER_USER_RESOURCES="D:/Claude/GTAIndia/_blender_user"
+  export BLENDER_USER_RESOURCES="D:/Claude/GrandDelivery/_blender_user"
   blender -b -P tools/bl_human.py -- tools/chars/player_m.json
   ```
   - `--factory-startup`을 붙이면 확장이 꺼져서 import가 실패합니다.
@@ -1602,7 +1602,7 @@ npm run vehicles:compress   # node tools/build_vehicles.mjs assets_src/vehicles 
 - **남은 점:** 교통 차량은 쓰러져 누운 행인을 피하지 않고 지나갑니다(이미 쓰러진 사람은 판정에서 빠짐).
 
 ## 50. 더러운 강물 잠수 (사용자 질문 "영상에 보면 더러운 물에 잠수도하고 그러지 않아?")
-- **레퍼런스 확인:** OpenCV로 `D:\Claude\GTAIndia\ref`의 클립 7개에서 16장씩 접촉 시트를 만들어 봤습니다(스크립트는 scratchpad의 `sheet.py`: `VideoCapture` → 16등분 프레임 → 4×4 타일).
+- **레퍼런스 확인:** OpenCV로 `D:\Claude\GrandDelivery\ref`의 클립 7개에서 16장씩 접촉 시트를 만들어 봤습니다(스크립트는 scratchpad의 `sheet.py`: `VideoCapture` → 16등분 프레임 → 4×4 타일).
   - 배달원 클립의 11.5 s와 16.6 s에서 탁한 황록색 물속을 잠수해 가방 실루엣만 보이다가, 물 위로 나와 헤엄칩니다.
   - 다른 클립에서는 큰 왕도마뱀이 같은 물속을 헤엄칩니다.
   - 우리 강에는 카메라가 수면 아래로 내려가면 쓰는 수중 연출(§31, 탁한 안개, 부유물, HUD 틴트)이 이미 있었지만, 플레이어가 물속으로 들어갈 방법이 없었습니다.
