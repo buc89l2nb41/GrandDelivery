@@ -25,7 +25,7 @@ import { createPause } from './pause.js';
 import { createPolice } from './police.js';
 import { createMelee } from './melee.js';
 import { createKeymap, ACTIONS } from './keys.js';
-import { createTouch } from './touch.js';
+import { createTouch, touchText, isTouchDevice } from './touch.js';
 import { createGhost } from './ghost.js';
 import { createRiver } from './river.js';
 import { createTrainFolk } from './trainfolk.js';
@@ -262,7 +262,8 @@ gui.onChange(applyParams);
 // ---------- HUD + delivery mission ----------
 const hud = createHUD();
 // the host forbids pointer lock outright (feature policy, §65): hover look from the start, and say so once
-if (rig.lockBlocked) rig.onLockRefused();
+const touchFirst = isTouchDevice() || new URLSearchParams(location.search).has('touch');   // §83: no mouse, no mouse tips
+if (rig.lockBlocked && !touchFirst) rig.onLockRefused();
 let hudHidden = false;
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') gui._closed ? gui.open() : gui.close();
@@ -504,13 +505,34 @@ life.onEvent = (type, v, w, speed) => {
   }
 };
 const keymap = createKeymap(save.settings, () => persist());
-const touch = createTouch(rig, new URLSearchParams(location.search).has('touch'));
-if (touch) gui.domElement.style.display = 'none';   // the look-tuning panel would cover the touch buttons
+// touch controls (§25.2, §83): which buttons a phone player sees, and what they say, follows the same hints the
+// keyboard player reads ("E: 곤봉 줍기" → an orange '곤봉 줍기' button)
+function touchContext() {
+  const third = rig.mode === 'third', onFoot = third && !drive.active && !river.riding;
+  const after = (h, k) => (h && h.startsWith(k + ': ') ? h.slice(k.length + 2) : null);
+  const mh = missions.hint();
+  return {
+    E: onFoot ? after(mh, 'E') || after(interactHint(), 'E') : null,
+    R: third && mh && mh.startsWith('R:') ? '다시 도전' : null,
+    F: !third ? null : drive.active ? (drive.vehicle?.kind === 'cow' ? '소에서 내리기' : '내리기') : after(drive.hint(), 'F'),
+    X: !!missions.active,
+    atk: onFoot && !river.swimming,
+    jump: onFoot,
+    run: onFoot || drive.vehicle?.kind === 'cow',
+    G: drive.active && drive.vehicle?.kind !== 'cow',
+    C: onFoot && river.swimming,
+  };
+}
+const touch = createTouch(rig, touchFirst, touchContext);
+if (touch) { gui.domElement.style.display = 'none'; hud.textFilter = touchText; }   // the look-tuning panel would cover the buttons
+const DEFAULT_HINT = 'WASD 이동 · 마우스 시점 · 클릭 때리기 · V 카메라 · Shift 달리기 · F 차량 타기 · E 상호작용 · Esc 메뉴';
+/** on a phone, hints that only name a key are shown as the button itself; keep the ones that tell you something */
+const touchHint = (h) => (!h || h === DEFAULT_HINT || /^([A-Z]: |W[ /])/.test(h) ? null : touchText(h));
 const pause = createPause({
   save, jobs: missions.jobs, keymap, actions: ACTIONS,
   onSettings: (st, name) => { applySettings(st, name); persist(); },
   onReset: () => { clearSave(); saveDisabled = true; location.reload(); },
-  onResume: () => { if (rig.mode === 'third' && !rig.lockBlocked) rig.lockPointer(); },
+  onResume: () => { if (rig.mode === 'third' && !rig.lockBlocked && !touch) rig.lockPointer(); },
 });
 let saveDisabled = false, lastSaved = '';
 function persist() {
@@ -617,7 +639,8 @@ function respawn() {
 
 function updateGame(dt) {
   const playing = rig.mode === 'third';
-  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · 마우스 시점 · 클릭 때리기 · V 카메라 · Shift 달리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'Esc 메뉴');
+  const hint = playing ? (missions.hint() || interactHint() || drive.hint() || DEFAULT_HINT) : 'Esc 메뉴';
+  hud.setHint(touch ? touchHint(hint) : hint);
   if (!playing) return;
   const p = rig.player.position;
   if (missions.active) {
@@ -865,6 +888,7 @@ function frame() {
     // with its front just inside the north portal (the whole 174 m train fits in the 190 m bore)
     if (train.position.z + train.userData.length < TUNNEL.south - 4) train.position.z = TUNNEL.north + 4;
   }
+  touch?.update(dt);
   trainFolk.update(dt, t);                               // before life.update: it flushes the crowd instance buffers
   life.update(dt, t, rig.mode === 'third' && !drive.active ? rig.player.position : null, rig.mode === 'third' ? rig.player.position : camera.position);
   police.update(dt);

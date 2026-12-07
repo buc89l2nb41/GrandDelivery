@@ -86,18 +86,23 @@ export class CameraRig {
     });
     let hx = null, hy = null;
     dom.addEventListener('pointerleave', () => { this.hover = null; hx = hy = null; });
-    let dragging = false, lx = 0, ly = 0;
+    // one finger drives the look at a time (§83): a second finger on the view (while the first still turns it)
+    // is ignored instead of making the camera jump between the two
+    let dragging = false, dragId = null, lx = 0, ly = 0;
     dom.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button === 0 && this.mode === 'third' && !this.lockBlocked && !this.pointerLocked() && !this.noLock?.()) this.lockPointer();
       if (this.pointerLocked()) return;
-      dragging = true; lx = e.clientX; ly = e.clientY;
+      if (dragging && e.pointerType === 'touch') return;
+      dragging = true; dragId = e.pointerId; lx = e.clientX; ly = e.clientY;
       try { dom.setPointerCapture(e.pointerId); } catch (_) { /* a lock request in flight / refused: drag still works */ }
     });
-    dom.addEventListener('pointerup', (e) => { dragging = false; try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch (_) { /* gone */ } });
+    const lift = (e) => { if (e.pointerId !== dragId) return; dragging = false; dragId = null; try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch (_) { /* gone */ } };
+    dom.addEventListener('pointerup', lift); dom.addEventListener('pointercancel', lift);
     dom.addEventListener('pointermove', (e) => {
       let dx, dy;
       if (this.pointerLocked()) { dx = e.movementX * 0.0024 * this.sens; dy = e.movementY * 0.0024 * this.sens; }
       else if (dragging) {
+        if (e.pointerId !== dragId) return;
         dx = (e.clientX - lx) * 0.0035 * this.sens; dy = (e.clientY - ly) * 0.0035 * this.sens;
         lx = e.clientX; ly = e.clientY;
       } else {

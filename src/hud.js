@@ -140,15 +140,16 @@ export function createHUD() {
       const el = q('.offer');
       if (!o) { el.classList.remove('show'); this._offerKey = null; return; }
       const key = o.title + o.needOk + (o.best || '') + (o.go || '') + (o.pay || '');
-      const [needL, payL] = o.labels || ['조건', '보상'];   // the ferryman's card: fare / destination (§74)
+      const [needL, payL] = o.labels || ['조건', '보상'];
+      const tf = (t) => (this.textFilter && t ? this.textFilter(t) : t);   // touch wording (§83)   // the ferryman's card: fare / destination (§74)
       if (this._offerKey !== key) {
         this._offerKey = key;
         el.style.borderLeftColor = o.color;
         el.innerHTML = `<div class="who">${o.who}</div><div class="title" style="color:${o.color}">${o.title}</div><div class="hi">${o.hi}</div>`
-          + `<div class="desc">${o.desc}</div>`
-          + `<div class="row">${needL}: <b class="${o.needOk ? 'ok' : 'no'}">${o.need}${o.needOk ? ' ✓' : ''}</b>${o.needOk ? '' : ` — ${o.needHow}`}</div>`
+          + `<div class="desc">${tf(o.desc)}</div>`
+          + `<div class="row">${needL}: <b class="${o.needOk ? 'ok' : 'no'}">${o.need}${o.needOk ? ' ✓' : ''}</b>${o.needOk ? '' : ` — ${tf(o.needHow)}`}</div>`
           + `<div class="row">${payL}: <b>${o.pay}</b>${o.best ? ` · 최고 기록 <b>${o.best}</b>` : ''}</div>`
-          + `<div class="go${o.needOk ? '' : ' off'}">${o.go || (o.needOk ? 'E  수락하기' : '조건을 맞추고 E')}</div>`;
+          + `<div class="go${o.needOk ? '' : ' off'}">${tf(o.go || (o.needOk ? 'E  수락하기' : '조건을 맞추고 E'))}</div>`;
       }
       el.classList.add('show');
     },
@@ -226,7 +227,9 @@ export function createHUD() {
     },
     setHint(t) { q('.hint').textContent = t; q('.hint').style.display = t ? '' : 'none'; },
     hit() { const el = q('.hit'); el.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('on'))); },
-    toast(msg, secs = 2.5) { const el = q('.toast'); el.textContent = msg; el.classList.add('show'); toastTimer = secs; },
+    /** text rewrite for touch players (main.js sets touch.js touchText; keyboard wording → button names, §83) */
+    textFilter: null,
+    toast(msg, secs = 2.5) { const el = q('.toast'); el.textContent = this.textFilter ? this.textFilter(msg) : msg; el.classList.add('show'); toastTimer = secs; },
     /** speedometer: km/h or null to hide; frac 0..1 fills the dial */
     setSpeed(kmh, frac = 0) {
       const el = q('.speedo');

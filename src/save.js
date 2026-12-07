@@ -1,7 +1,9 @@
 // Save data in localStorage (METHODS §24.4): money, side-job records (best + wins), the time-trial ghost
 // and the settings. One JSON blob, versioned; a corrupt or missing blob falls back to defaults.
 const KEY = 'grandDelivery.save.v1';
-const DEFAULTS = () => ({ money: 1250, records: {}, ghost: null, settings: { volume: 0.8, sens: 1, quality: 'high', bright: 1 } });
+// a phone starts on low quality (§83): pixel ratio 0.75, no GTAO, 1024 shadows; it can be raised in the menu
+const PHONE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const DEFAULTS = () => ({ money: 1250, records: {}, ghost: null, settings: { volume: 0.8, sens: 1, quality: PHONE ? 'low' : 'high', bright: 1 } });
 
 export function loadSave() {
   try {
