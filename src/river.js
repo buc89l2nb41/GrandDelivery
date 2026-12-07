@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { RIVER, groundAt, riverFlowAt } from './world.js';
 import { createRubbish, createTrashMats, createSunken } from './rubbish.js';
+import { applyWetness, updateWetness, soak } from './wetness.js';
 
 const Rv = RIVER;
 const MID = (Rv.north + Rv.south) / 2, HALF = (Rv.north - Rv.south) / 2;
@@ -374,6 +375,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
 
   // swimmer state
   const st = { surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
+  const wetU = avatar ? applyWetness(avatar.root) : null;   // wet clothes/skin/hair after the river (§33)
   game.toxic = game.toxic || 0;
   rig.bounds = (z) => (z < Rv.plaza - 0.6 ? [Rv.xMin, Rv.xMax] : [-5.5, 10.8]);
   rig.floorAt = (x, z) => groundAt(x, z);
@@ -417,7 +419,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     const pm = nearPump();
     if (pm) {
       if (game.toxic <= 1) { hud.toast('깨끗해요 — 씻을 필요 없어요', 1.4); return; }
-      game.toxic = 0; audio.sfx('wash');
+      game.toxic = 0; audio.sfx('wash'); if (wetU) soak(wetU, st);
       hud.toast('펌프 물로 강물을 씻어냈어요', 1.8);
       return;
     }
@@ -544,6 +546,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     if (!playing || ferry.rider) {
       rig.jumpReq = false; rig.airborne = false; st.air = false; st.vy = 0;
       if (!ferry.rider) { st.swim = false; st.wet = false; rig.speeds = null; if (avatar) { avatar.root.rotation.x = 0; avatar.root.position.set(0, 0, 0); } }
+      if (wetU) updateWetness(wetU, st, { feetY: p.y, inWater: false, depth: 0, swimming: false, dt });
       toxicTick(dt, false);
       return;
     }
@@ -601,6 +604,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       if (st.vy < -3 || p.y < Rv.water - 1.0) audio.sfx('splash');
       if (t - st.warned > 40) { st.warned = t; hud.toast('더러운 강물이에요 — 오래 있으면 몸이 아파요', 2.6); }
     }
+    if (wetU) updateWetness(wetU, st, { feetY: p.y, inWater: p.y < Rv.water - 0.03 && p.z < Rv.north && p.z > Rv.south, depth: Rv.water - p.y, swimming: st.swim, dt });
     if (wasWet && !st.wet) st.dripT = 2.2;                       // climbed out: drip for a couple of seconds
     if (st.dripT > 0) {
       st.dripT -= dt;
@@ -639,11 +643,12 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   function reset() {
     if (ferry.rider) { ferry.rider = false; rig.locked = false; }
     st.swim = st.wet = false; st.vy = 0; game.toxic = 0; rig.speeds = null;
+    if (wetU) { wetU.uWet.value = 0; st.wetH = 0; }
     if (avatar) { avatar.root.rotation.x = 0; avatar.root.position.set(0, 0, 0); }
   }
 
   return {
-    group, ferry, pre, update, hint, reset, flowAt, rubbish, splash,
+    group, ferry, pre, update, hint, reset, flowAt, rubbish, splash, wetness: wetU,
     get swimming() { return st.swim; },
     get wet() { return st.wet; },
     get riding() { return ferry.rider; },
