@@ -121,7 +121,7 @@ const setupMaterial = (m) => {
 
 // ---------- life, props, effects ----------
 const obstacles = [{ x: 1.0, z: 30 }, { x: -3.0, z: 8 }, { x: 2.6, z: -20 }, { x: 0.5, z: -70 }, { x: -3.1, z: 18 }, { x: -2.6, z: -34 }, { x: 3.1, z: -58 }];
-const crowd = await loadCrowd({ crowd_m1: 60, crowd_m2: 52, crowd_m3: 50, crowd_f1: 30, crowd_f2: 25, crowd_f3: 45, crowd_f4: 45 }, setupMaterial, { crowd_m2: ['idle', 'walk', 'run'] });   // the constable's right fist round his lathi (§42)
+const crowd = await loadCrowd({ crowd_m1: 60, crowd_m2: 52, crowd_m3: 50, crowd_f1: 30, crowd_f2: 25, crowd_f3: 45, crowd_f4: 45 }, setupMaterial, { crowd_m2: ['idle', 'walk', 'run', 'baton'] });   // the constable's right fist round his lathi (§42), and his swing (§76)
 const life = createLife(world, LAYOUT, obstacles, crowd, parked);
 const cattle = await createCattle(world, cowSpots, obstacles, setupMaterial);
 life.cows = cattle.cows;   // walkers step round cows (§53)
@@ -401,7 +401,7 @@ function impact(kind) {
   shake = Math.max(shake, kind === 'heavy' ? 0.12 : 0.06);
 }
 const blood = createBlood(world);   // spatter from lathi blows (§43) and fist fights (§44)
-const vomit = createBlood(world, VOMIT);   // river water brought back up (§51)
+const vomit = createBlood(world, VOMIT, { y: RIVER.water, inside: (x, z) => z < RIVER.north && z > RIVER.south });   // river water brought back up (§51); floats on the river (§75)
 const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT, world, blood, onHit: impact });
 // punching pedestrians (METHODS §36): a small shake sells the impact
 // pedestrians who hit back (METHODS §37): two jabs a second; a jab that lands on you (still within reach, you in
@@ -550,6 +550,7 @@ function interactHint() {
   const bribe = police.bribeHint();
   if (bribe) return bribe;
   if (river.atFerryman) return river.hint();
+  if (police.lathiNear()) return 'E: 곤봉 줍기';
   const p = rig.player.position;
   if (Math.hypot(p.x - CHAI.x, p.z - CHAI.z) < 2.2) return `E: 차이 한 잔 ₹${CHAI.price} (체력 +${CHAI.heal})`;
   if (nearCow()) return 'E: 소 쓰다듬기';
@@ -558,6 +559,8 @@ function interactHint() {
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyE' || e.repeat || rig.mode !== 'third' || drive.active || pause.open || interactCd > 0) return;
   if (e.questHandled || missions.offer || river.atFerryman) return;   // E at a quest giver takes the job (§66), at the ferryman is his (§74)
+  // his dropped lathi at your feet (§76): take it
+  if (police.takeLathi()) { melee.equip(); interactCd = 0.5; hud.toast('곤봉을 주웠어요 — 클릭(Q)으로 휘두르기', 2.2); return; }
   // the constable after you, within 3 m: pay him off (§40) — works even while you lie on the ground
   if (police.bribe()) { interactCd = 0.8; return; }
   const p = rig.player.position;
@@ -602,6 +605,7 @@ function bailOut(e) {
 function respawn() {
   carFall = null; rig.downTilt = 0; rig.locked = false; rig.downInfo = null;
   if (avatar) avatar.root.rotation.z = 0;
+  melee.unequip();                                                   // the lathi is gone (§76)
   drive.exit(true);
   police.reset();
   river.reset();
@@ -777,6 +781,15 @@ function playerBleed(F, dt) {
   F.acc += dt * (2 + 2 * F.k);
   for (; F.acc >= 1; F.acc -= 1) blood.pool(_mh.x, _mh.z, 0.1 + 0.08 * F.k * Math.min(1, (F.t - 0.55) / 1.5));
 }
+// retching in the water (§75): while river.waterHeave is up, a stream from the mouth (head bone, 8 cm along the
+// way the head faces from the hips, 10 cm below) thrown forward-down onto the surface
+function spewWater(dt) {
+  const k = river.waterHeave;
+  if (k < 0.3 || !headBone || !pelvisBone) return;
+  world.worldToLocal(headBone.getWorldPosition(_mh)); world.worldToLocal(pelvisBone.getWorldPosition(_mp));
+  let fx = _mh.x - _mp.x, fz = _mh.z - _mp.z; const d = Math.hypot(fx, fz) || 1; fx /= d; fz /= d;
+  vomit.spew(_mh.x + fx * 0.1, _mh.y - 0.08, _mh.z + fz * 0.1, fx, fz, dt, 1.2 * k);
+}
 function spew(dt) {
   const ph = river.retchPhase;
   if (!headBone || !pelvisBone || ph < 0.41 || ph > 0.6) return;
@@ -836,7 +849,7 @@ function frame() {
       avatar.mixer.update(dt);
     }
     else if (river.retching && avatar.actions.retch) { avatar.play('retch', 0.35); avatar.actions.retch.timeScale = 1; avatar.mixer.update(dt); spew(dt); }
-    else if (rig.player.visible) { avatar.update(dt, rig.moveSpeed, river.swimming, rig.airborne); melee.update(dt); }
+    else if (rig.player.visible) { avatar.update(dt, rig.moveSpeed, river.swimming, rig.airborne); melee.update(dt); if (river.swimming) spewWater(dt); }
   }
   else {
     walkPhase += dt * rig.moveSpeed * 3.4;

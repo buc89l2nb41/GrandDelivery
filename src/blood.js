@@ -10,8 +10,10 @@ import { makeSurfaceProbe } from './footprints.js';
 export const BLOOD = { drop: [0.2, 0.01, 0.01], mist: [0.32, 0.03, 0.03], stain: [0.13, 0.008, 0.008], stainA: 0.85, stainR: 1 };
 export const VOMIT = { drop: [0.26, 0.22, 0.07], mist: [0.34, 0.3, 0.15], stain: [0.19, 0.16, 0.05], stainA: 0.9, stainR: 1.6 };
 
-export function createBlood(parent, pal = BLOOD) {
-  const probe = makeSurfaceProbe(parent);
+/** water: { y, inside(x, z) } — over it the drops stop and pool on the surface (vomit in the river floats, §75) */
+export function createBlood(parent, pal = BLOOD, water = null) {
+  const ground = makeSurfaceProbe(parent);
+  const probe = (x, y, z) => { const g = ground(x, y, z); return water && water.inside(x, z) ? Math.max(g, water.y) : g; };
   const R = Math.random;
 
   // ---- flying drops and mist (one Points cloud; kind 0 drop, 1 mist puff)

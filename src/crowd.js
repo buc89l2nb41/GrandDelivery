@@ -6,6 +6,7 @@
 // its frame rows, so 150 animated people cost one draw call per variant (+ shadow passes).
 // Per instance: aFrame = (rowA, rowB, blend) and two clothing tints (atlas cells 1 = top, 2 = bottom).
 import * as THREE from 'three';
+import { poseSwing } from './baton.js';
 import { loaders } from './materials.js';
 
 const FPS = 30;
@@ -45,8 +46,14 @@ function bake(src, grip = []) {
   let rows = 0;
   // what to bake: every clip once ('punch' with both fists), plus right-fist copies of the clips in `grip`
   const jobs = src.animations.map((c) => ({ name: c.name, c, fist: c.name === 'punch' ? 'lr' : '' }));
-  for (const n of grip) { const c = src.animations.find((a) => a.name === n); if (c) jobs.push({ name: `${n}_grip`, c, fist: 'r' }); }
-  for (const J of jobs) { clips[J.name] = { start: rows, frames: Math.max(2, Math.round(J.c.duration * FPS) + 1), duration: J.c.duration }; rows += clips[J.name].frames; }
+  for (const n of grip) {
+    // 'baton' (§76): no such clip in the GLB: the lathi swing is posed on top of 'idle' while baking (baton.js),
+    // one blow per second of clip so the phase is the swing's u
+    if (n === 'baton') { const c = src.animations.find((a) => a.name === 'idle'); if (c) jobs.push({ name: 'baton_grip', c, fist: 'r', swing: true, dur: 1 }); continue; }
+    const c = src.animations.find((a) => a.name === n); if (c) jobs.push({ name: `${n}_grip`, c, fist: 'r' });
+  }
+  for (const J of jobs) { const dur = J.dur ?? J.c.duration; clips[J.name] = { start: rows, frames: Math.max(2, Math.round(dur * FPS) + 1), duration: dur }; rows += clips[J.name].frames; }
+  const swingBones = { spine: sm.skeleton.bones.find((b) => b.name === 'spine_02'), arm: ['upperarm_r', 'lowerarm_r', 'hand_r'].map((n) => sm.skeleton.bones.find((b) => b.name === n)) };
   // finger bones by side, with their rest rotation (reset every frame so a curl never accumulates)
   const fingers = { l: [], r: [] };
   for (const b of sm.skeleton.bones) {
@@ -64,7 +71,8 @@ function bake(src, grip = []) {
     const action = mixer.clipAction(c).play();
     for (let f = 0; f < info.frames; f++) {
       for (const side of 'lr') for (const F of fingers[side]) F.b.quaternion.copy(F.rest);
-      mixer.setTime(Math.min(f / FPS, c.duration - 1e-4));   // not == duration: a repeating action wraps to frame 0 there, and one-shot clips (§57) end on their last pose
+      mixer.setTime(J.swing ? 0 : Math.min(f / FPS, c.duration - 1e-4));   // not == duration: a repeating action wraps to frame 0 there, and one-shot clips (§57) end on their last pose
+      if (J.swing) { src.scene.updateMatrixWorld(true); poseSwing(swingBones, src.scene, f / (info.frames - 1)); }
       for (const side of J.fist) for (const F of fingers[side]) {
         const ang = CURL.sign * (F.thumb ? CURL.thumb : CURL.finger)[F.seg];
         F.b.quaternion.multiply(cq.setFromAxisAngle(F.thumb ? tAx : fx, ang));

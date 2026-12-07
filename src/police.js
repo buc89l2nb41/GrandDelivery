@@ -17,6 +17,8 @@ import * as THREE from 'three';
 import { RIVER } from './world.js';
 const LAYOUT_PLAZA = RIVER.plaza - 1.5;   // where a drowned bike is put back (§68)
 import { capsule, capsuleHit } from './collide.js';
+import { makeLathi, aimCane } from './baton.js';
+import { groundAt } from './world.js';
 
 const R_VEH = { auto: 1.15, bike: 0.8 };
 // the punch clip jabs the right hand at phase 0.25 and the left at 0.75 (tools/anim_gait.py pose_punch): only the
@@ -27,13 +29,13 @@ const DOWN = 2.6;                                    // seconds you lie on the g
 // toward the thumb): held through the palm. REST points it up over the shoulder (guard, and slung back while he
 // runs); STRIKE snaps the wrist so it chops forward-down along the jab. Picked by eye in the pane (§41).
 const GRIP = { pos: [0, 0.085, 0.02], rest: new THREE.Vector3(0.7, 0.15, 0.7).normalize(), strike: new THREE.Vector3(-0.35, 0.88, 0.3).normalize() };
-const _Y = new THREE.Vector3(0, 1, 0), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
+const _Y = new THREE.Vector3(0, 1, 0), _hp = new THREE.Vector3(), _hs = new THREE.Vector3(), _hq = new THREE.Quaternion(), _cq = new THREE.Quaternion();
 
 export function createPolice({ life, drive, rig, hud, game, audio, cattle, layout, world, blood = null, onHit = () => {} }) {
   const POST = { x: 3.3, z: layout.zMax - 6, yaw: Math.PI };
   const v = life.addPolice(POST.x, POST.z, POST.yaw);
   let heat = 0, mode = 'post', catchT = 0, msgCd = 0, seen = false, chaseT = 0, chaseD = 99;
-  if (!v) return { update() {}, addHeat() {}, reset() {}, footTarget() { return null; }, hurtCop() { return 'stagger'; }, bribeHint() { return null; }, bribe() { return false; }, get heat() { return 0; }, get mode() { return 'none'; } };
+  if (!v) return { update() {}, addHeat() {}, reset() {}, footTarget() { return null; }, hurtCop() { return 'stagger'; }, bribeHint() { return null; }, bribe() { return false; }, lathiNear() { return false; }, takeLathi() { return false; }, get heat() { return 0; }, get mode() { return 'none'; } };
   const rider = v.riders[0];
 
   // the constable on foot: drawn with the rider's own crowd instance while he is off the bike
@@ -44,12 +46,25 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
   // socket()), so it moves with the baked punch / run clips exactly. The cane runs along the fist's grip axis,
   // 0.12 m of butt below the fist and 0.68 m above it.
   const hand = new THREE.Object3D(); hand.matrixAutoUpdate = false; hand.visible = false;
-  const baton = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.019, 0.8, 6).translate(0, 0.28, 0),
-    new THREE.MeshStandardMaterial({ color: '#4a3220', roughness: 0.6 }));
-  baton.castShadow = true;
+  const baton = makeLathi();
   baton.position.set(...GRIP.pos); baton.quaternion.setFromUnitVectors(_Y, GRIP.rest);
   hand.add(baton);
   if (world) world.add(hand);
+  // §76: floored by your fists he drops the lathi; it lies where it fell (`dropped`) for you to take (E, main.js)
+  // or for him to pick up again when he is back on his feet. Without it he fights with his fists ('punch' clip,
+  // both jabs land, 3–4 damage, he does not knock you down). Back on his bike he has a spare.
+  let armed = true, dropped = null;
+  function dropLathi(ux, uz) {
+    armed = false;
+    const m = makeLathi();
+    const x = cop.pos.x + ux * 0.7 + uz * 0.3, z = cop.pos.z + uz * 0.7 - ux * 0.3;
+    m.position.set(x, groundAt(x, z) + 0.02, z);
+    m.rotation.set(0, Math.random() * Math.PI * 2, Math.PI / 2, 'YXZ');   // lying flat
+    if (world) world.add(m);
+    dropped = { mesh: m, x, z };
+    hud.toast('경찰이 곤봉을 떨어뜨렸어요 — 가까이 가서 E로 주울 수 있어요', 2.4);
+  }
+  function removeDropped() { if (dropped) { dropped.mesh.removeFromParent(); dropped = null; } }
 
   function setHeat(h) { heat = THREE.MathUtils.clamp(h, 0, 3); hud.setHeat(heat, mode === 'chase' || mode === 'arrest'); }
   function addHeat(n, why = '') {
@@ -109,6 +124,7 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     hand.visible = true;
   }
   function mount() {
+    armed = true;                                                   // a spare lathi on the bike (§76)
     onFoot = false; v.riders = [rider]; hand.visible = false; cop.down = false; cop.stag = null;
   }
   // ---- his bike stolen (§62). drive.js may take it while he is off it (on foot), or haul him off it while it is
@@ -154,6 +170,7 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     if (cop.hp <= 0) {
       cop.down = true; cop.state = 'down'; cop.t = 0; hand.visible = false;
       cop.fall = { ux: (cop.pos.x - ax) / d, uz: (cop.pos.z - az) / d, x0: cop.pos.x, z0: cop.pos.z };
+      if (armed) dropLathi(cop.fall.ux, cop.fall.uz);
       addHeat(1); hud.toast('경찰을 쓰러뜨렸습니다 — 수배 상승!', 2);
       return 'down';
     }
@@ -166,12 +183,13 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     cop.V.set(cop.idx, cop.pos, cop.yaw, 1, cop.V.clips[`${clip}_grip`] ? `${clip}_grip` : clip, phase, tilt);
     // the cane goes wherever his right hand is in this exact frame (also when he staggers)
     const ok = cop.V.socket(cop.idx, 'hand_r', hand.matrix);
-    // wrist snap: k rises to 1 on the blow (a narrow bump around the hit phase; phase distance wrapped to ±0.5)
-    const k = clip === 'punch' ? Math.exp(-(((((phase % 1) - HIT_PH[0] + 1.5) % 1) - 0.5) ** 2) / (2 * 0.06 ** 2)) : 0;
-    _qa.setFromUnitVectors(_Y, GRIP.rest); _qb.setFromUnitVectors(_Y, GRIP.strike);
-    baton.quaternion.slerpQuaternions(_qa, _qb, k);
+    if (clip === 'baton' && ok) {
+      // the swing (§76): the cane points where the baked swing says, in his frame, converted into the hand's
+      hand.matrix.decompose(_hp, _hq, _hs); _cq.setFromAxisAngle(_Y, cop.yaw);
+      aimCane(baton, _hq, _cq, phase);
+    } else baton.quaternion.setFromUnitVectors(_Y, GRIP.rest);
     if (ok) hand.matrixWorldNeedsUpdate = true;
-    hand.visible = !!ok && onFoot && !cop.down;
+    hand.visible = !!ok && onFoot && !cop.down && armed;
   }
 
   function footUpdate(dt) {
@@ -193,6 +211,8 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       }
       if (cop.t >= LIE + (cop.V.clips.fall ? UP : 0.8)) {
         cop.down = false; cop.hp = 8; cop.getup = null; cop.state = mode === 'arrest' || stolen() ? 'run' : 'back'; cop.t = 0;
+        // his lathi still lying close by: he goes and picks it up first (§76)
+        if (!armed && dropped && Math.hypot(dropped.x - cop.pos.x, dropped.z - cop.pos.z) < 8) { cop.after = cop.state; cop.state = 'fetch'; }
         hud.toast('교통경찰이 다시 일어납니다', 1.6);
       }
       return;
@@ -203,6 +223,20 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       cop.pos.x = S.x0 + S.ux * S.dist * push; cop.pos.z = S.z0 + S.uz * S.dist * push;
       drawCop('idle', 0.1, 0.3 * Math.sin(Math.PI * u));
       if (u >= 1) cop.stag = null;
+      return;
+    }
+    if (cop.state === 'fetch') {                                     // to his dropped lathi, stoops, has it again (§76)
+      if (!dropped) { cop.state = cop.after || 'run'; cop.t = 0; return; }   // you took it: fists then
+      const ex = dropped.x - cop.pos.x, ez = dropped.z - cop.pos.z, e = Math.hypot(ex, ez);
+      if (e < 0.45) {
+        cop.yaw = Math.atan2(ex, ez); drawCop('idle', 0.3, 0.5);           // bent over it
+        if ((cop.pickT = (cop.pickT || 0) + dt) > 0.5) { cop.pickT = 0; removeDropped(); armed = true; cop.state = cop.after || 'run'; cop.t = 0; }
+        return;
+      }
+      const st = Math.min(e, 2.6 * dt);
+      cop.pos.x += (ex / e) * st; cop.pos.z += (ez / e) * st; cop.yaw = Math.atan2(ex, ez);
+      cop.phase += (dt * 2.6) / 1.35;
+      drawCop('walk', cop.phase);
       return;
     }
     if (cop.state === 'off') {                                       // swings a leg off the bike
@@ -251,8 +285,9 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     }
     const prev = cop.ph % 1; cop.ph += dt * 1.6;                    // one lathi blow every 0.62 s
     const now = cop.ph % 1;
-    for (const h of HIT_PH) if (prev < now ? prev < h && h <= now : h > prev || h <= now) blow(d, dx, dz);
-    drawCop(cop.V.clips.punch ? 'punch' : 'idle', cop.ph);
+    // with the lathi: the overhead swing (§76), one blow at 0.25; with bare fists both jabs land
+    for (const h of armed ? HIT_PH : [0.25, 0.75]) if (prev < now ? prev < h && h <= now : h > prev || h <= now) blow(d, dx, dz);
+    drawCop(armed && cop.V.clips.baton_grip ? 'baton' : cop.V.clips.punch ? 'punch' : 'idle', cop.ph);
   }
   function blow(d, dx, dz) {
     // on his own stolen bike and nearly stopped (§62): he drags you off it, and the beating starts over
@@ -262,6 +297,12 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       return;
     }
     if (drive.active || d > 1.35) { audio.sfx('swing'); return; }
+    if (!armed) {                                                    // fists (§76): lighter, no knockdown, no blood
+      game.health -= 3 + Math.round(Math.random()); game.sinceHit = 0;
+      hud.hit(); audio.sfx('punch'); onHit('hit');
+      const p = rig.player.position; p.x += (dx / d) * 0.12; p.z += (dz / d) * 0.12; rig.pushOut(p);
+      return;
+    }
     game.health -= 6 + Math.round(Math.random() * 2); game.sinceHit = 0;
     hud.hit(); audio.sfx('baton'); onHit('heavy');
     const p = rig.player.position;
@@ -368,5 +409,10 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       catchT = 0; hud.setHeat(0, false);
     },
     get heat() { return heat; }, get mode() { return mode; }, get onFoot() { return onFoot; }, cop, grip: baton,
+    get armed() { return armed; },
+    /** his dropped lathi within reach of the player (§76) */
+    lathiNear() { const p = rig.player.position; return !!dropped && !drive.active && Math.hypot(p.x - dropped.x, p.z - dropped.z) < 1.5; },
+    /** E: the player picks it up (true if there was one in reach) */
+    takeLathi() { if (!this.lathiNear()) return false; removeDropped(); audio.sfx('buy'); return true; },
   };
 }
