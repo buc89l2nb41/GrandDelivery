@@ -7,7 +7,7 @@ pose-bone quaternions with   basis = Rrest⁻¹ · Dparent⁻¹ · Dbone · Rres
 where Rrest is the bone's rest orientation in armature space and D are the accumulated world deltas.
 So the same code works for any MakeHuman body (any height/weight) and any bone roll.
 
-Clips: idle, walk (1.0 s), run (0.66 s), sit (chair), ride (motorbike), chat (gesturing idle),
+Clips: idle, walk (1.0 s), run (0.66 s), punch (fight loop, 1.0 s, METHODS §37), sit (chair), ride (motorbike), chat (gesturing idle),
 swim (breaststroke, 1.3 s), tread (treading water, 2.0 s) and jump (airborne pose, 0.6 s). The two water clips are authored with the body
 *upright*; the game tips the whole avatar forward about its hips (METHODS §28.4), so "arms overhead" here is
 "arms reaching forward" in the water and "thigh forward" is "knees drawn down under the body".
@@ -253,7 +253,30 @@ def pose_jump(rig, p):
     return D, rig.U * 0.0
 
 
+def pose_punch(rig, p):
+    """fighting loop (METHODS §37), 1.0 s: guard with fists up at the chin, a right jab landing at p = 0.25 and a
+    left jab at p = 0.75 (the game hurts its target at those phases), the chest turning into each punch, the
+    weight on a staggered stance (left foot forward) bouncing lightly. Arm tuple = (swing, flex, out)."""
+    D = {}
+    GUARD = (42, 98, 12)                                   # upper arm forward-down, forearm up: fists by the chin
+    JAB = (84, 4, 2)                                       # arm straight out at shoulder height
+    def arm_at(c):                                         # a ~0.15 s snap out and back, centred on the hit phase
+        k = bump(p, c, 0.07)
+        return tuple(g + (j - g) * k for g, j in zip(GUARD, JAB)), k
+    r, kr = arm_at(0.25)
+    l, kl = arm_at(0.75)
+    bob = math.cos(4 * math.pi * p)
+    legs(rig, D, "l", 16, 22 + 4 * bob, -6, out=6)
+    legs(rig, D, "r", -10, 18 + 4 * bob, 8, out=8)
+    D["pelvis"] = rig.twist(-8 * kr + 8 * kl + 10)
+    upper_body(rig, D, lean=10 + 4 * max(kr, kl), twist=-22 * kr + 22 * kl + 12, head_nod=-6,
+               head_twist=-10, arm={"r": r, "l": l})
+    off = -rig.U * (0.05 + 0.012 * bob)
+    return D, off
+
+
 CLIPS = {
+    "punch": (1.0, lambda r, p, t: pose_punch(r, p)),
     # name: (seconds, fn(rig, phase01, t_seconds))
     "idle": (7.5, lambda r, p, t: pose_idle(r, t)),
     "walk": (1.0, lambda r, p, t: pose_gait(r, p)),

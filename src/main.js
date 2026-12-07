@@ -335,6 +335,17 @@ function objective() {
 }
 const police = createPolice({ life, drive, rig, hud, game, audio, cattle, layout: LAYOUT });
 // punching pedestrians (METHODS §36): a small shake sells the impact
+// pedestrians who hit back (METHODS §37): two jabs a second; a jab that lands on you (still within reach, you in
+// front of them, and 70 % of the time; the rest glance off) costs 3–4 health (≈ 5 /s: a fight you can lose in
+// ~20 s if you just stand there), flashes the HUD, nudges you back and shakes the camera
+life.hooks.fight = () => hud.toast('맞은 행인이 덤벼듭니다!', 1.6);
+life.hooks.attack = (w) => {
+  const p = rig.player.position, dx = p.x - w.pos.x, dz = p.z - w.pos.z, d = Math.hypot(dx, dz);
+  if (d > 1.2 || (dx * Math.sin(w.yaw) + dz * Math.cos(w.yaw)) / (d || 1) < 0.5 || drive.active || Math.random() < 0.3) { audio.sfx('swing'); return; }
+  game.health -= 3 + Math.round(Math.random()); game.sinceHit = 0;
+  hud.hit(); audio.sfx('punch'); shake = Math.max(shake, 0.09);
+  p.x += (dx / (d || 1)) * 0.18; p.z += (dz / (d || 1)) * 0.18; rig.pushOut(p);
+};
 const melee = createMelee({ rig, life, avatar, audio, police, drive, river, canvas: renderer.domElement, isPaused: () => pause.open, onHit: () => { shake = Math.max(shake, 0.06); } });
 life.onEvent = (type) => { if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2); };
 const keymap = createKeymap(save.settings, () => persist());

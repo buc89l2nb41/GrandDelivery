@@ -217,6 +217,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   const tmp = new THREE.Vector3();
 
   // ---- gameplay hooks (drive.js / missions.js, METHODS §23) ----
+  const hooks = { attack() {}, fight() {} };          // set by main.js: a fighter's jab lands / a fight starts (§37)
   let threat = null;                                   // {x, z, r}: a driven vehicle people step away from
   const LANE_X = [-4.9, -3.6, 3.6, 5.0];
   const nearestLane = (x) => LANE_X.reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
@@ -235,7 +236,11 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   /** punched (METHODS §36): face the attacker, fall over backwards sliding away from them, lie still, get up
    *  and run. `down.t` drives it in update(). */
   function knock(w, ax, az) {
-    w.goal = null; w.pause = 0; w.resume = false; w.toX = undefined; w.flee = null;
+    w.goal = null; w.pause = 0; w.resume = false; w.toX = undefined; w.flee = null; w.fight = null;
+    // temper (§37), decided at the first punch: about half the men and a fifth of the women hit back. A fighter
+    // gets up and comes at you; knocked down a third time, they have had enough and run.
+    if (w.temper === undefined) w.temper = rng() < (w.V.name.startsWith('crowd_m') ? 0.55 : 0.22);
+    w.hits = (w.hits || 0) + 1;
     w.yaw = Math.atan2(ax - w.pos.x, az - w.pos.z);
     const d = Math.hypot(w.pos.x - ax, w.pos.z - az) || 1;
     w.down = { t: 0, ax, az, ux: (w.pos.x - ax) / d, uz: (w.pos.z - az) / d, x0: w.pos.x, z0: w.pos.z, lie: R(2.8, 4.2) };
@@ -243,7 +248,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   /** everyone within radius (except `skip`) looks at (x, z) for a moment, then runs away from it */
   function scare(x, z, radius = 10, skip = null) {
     for (const w of walkers) {
-      if (w === skip || w.hidden || w.busy || w.down) continue;
+      if (w === skip || w.hidden || w.busy || w.down || w.fight) continue;
       const d = Math.hypot(w.pos.x - x, w.pos.z - z);
       if (d > radius) continue;
       w.goal = null; w.pause = 0; w.resume = false;
@@ -290,11 +295,38 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       tilt = 1.45 * (1 - ease((D.t - FALL - D.lie) / UP));
     } else {
       w.down = null;
-      w.flee = { t: R(6, 9), delay: 0, ax: D.ax, az: D.az };
+      if (w.temper && w.hits < 3) { w.fight = { t: 0, ph: 0 }; hooks.fight(w); }
+      else w.flee = { t: R(6, 9), delay: 0, ax: D.ax, az: D.az };
       w.standing = false;
       return;
     }
     w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', 0.1, tilt);
+  }
+  /** hitting back (METHODS §37): run at the player, square up within reach and throw the baked punch loop
+   *  (jabs land at phase 0.25 and 0.75 → hooks.attack). Gives up when the player gets in a vehicle or the
+   *  water, gets 14 m away, or after 30 s. */
+  const HIT_PH = [0.25, 0.75];
+  function fightStep(w, dt, player) {
+    const F = w.fight;
+    F.t += dt;
+    const quit = !player || player.y < -0.6 || F.t > 30 || Math.hypot(player.x - w.pos.x, player.z - w.pos.z) > 14;
+    if (quit) { w.fight = null; w.standing = false; w.clip = 'walk'; w.speed = w.speed > 0.5 ? w.speed : R(1.1, 1.4); return; }
+    const dx = player.x - w.pos.x, dz = player.z - w.pos.z, d = Math.hypot(dx, dz) || 1e-3;
+    w.yaw = Math.atan2(dx, dz);
+    if (d > 0.95) {                                     // close in: run when far, step in when near
+      const run = !!w.V.clips.run && d > 2.5, sp = run ? 3.4 : 1.8;
+      const step = Math.min(sp * dt, d - 0.8);
+      w.pos.x += (dx / d) * step; w.pos.z += (dz / d) * step;
+      w.phase += (dt * sp) / ((run ? 2.38 : 1.35) * w.scale);
+      F.ph = 0.05;                                      // the first jab comes ~0.2 s after arriving
+      w.V.set(w.idx, w.pos, w.yaw, w.scale, run ? 'run' : 'walk', w.phase);
+      return;
+    }
+    if (d < 0.65) { w.pos.x -= (dx / d) * dt * 0.8; w.pos.z -= (dz / d) * dt * 0.8; }   // too close: back off
+    const prev = F.ph % 1; F.ph += dt / (w.V.clips.punch ? w.V.clips.punch.duration : 1.0);
+    const now = F.ph % 1;
+    for (const h of HIT_PH) if (prev < now ? prev < h && h <= now : h > prev || h <= now) hooks.attack(w);
+    w.V.set(w.idx, w.pos, w.yaw, w.scale, w.V.clips.punch ? 'punch' : 'idle', F.ph);
   }
   /** a rider gets off: stands beside the vehicle staring at it, then walks off to the nearest footpath */
   function eject(v, r, k) {
@@ -404,6 +436,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     for (const w of walkers) {
       if (w.hidden) continue;                          // drawn as a vehicle rider instead
       if (w.down) { downStep(w, dt); continue; }       // punched (§36)
+      if (w.fight) { fightStep(w, dt, player); continue; }   // hitting back (§37)
       if (w.flee) { fleeStep(w, dt); continue; }
       if (w.goal) {                                    // an owner walking back to their vehicle
         const v = w.goal;
@@ -494,7 +527,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     if (fleet) fleet.flush();
     for (const V of Object.values(crowd)) V.flush();
   }
-  return { update, vehicles, walkers, crowd, crowdMaterial: mat, steal, alarm, knock, scare, borrowPassenger, board, release, setThreat, abandon, addPolice,
+  return { update, vehicles, walkers, crowd, crowdMaterial: mat, steal, alarm, knock, scare, hooks, borrowPassenger, board, release, setThreat, abandon, addPolice,
     set onEvent(f) { onEvent = f; } };
 }
 
