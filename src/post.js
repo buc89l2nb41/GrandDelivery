@@ -81,9 +81,9 @@ const GodRaysShader = {
     }`,
 };
 
-export function createPost(renderer, scene, camera) {
+export function createPost(renderer, scene, camera, { samples = 4 } = {}) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples });
   const composer = new EffectComposer(renderer, rt);
 
   const renderPass = new RenderPass(scene, camera);

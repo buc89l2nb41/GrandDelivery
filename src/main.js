@@ -63,7 +63,14 @@ const params = {
   trainRunning: true,
 };
 
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+// loading stages on the loading screen (§84): on a phone that never gets past loading, the last stage shown
+// (with index.html's error catcher) says where it stopped
+const stage = (txt) => { const el = document.getElementById('loading'); if (el && !el.dataset.err) el.firstChild.textContent = `불러오는 중… ${txt}`; };
+stage('그래픽 준비');
+// a phone keeps less on the GPU (§84): no preserved drawing buffer (only test screenshots need it) and no MSAA
+// on the half-float scene target (post.js)
+const PHONE = isTouchDevice();
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: !PHONE });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -71,6 +78,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.appendChild(renderer.domElement);
 initLoaders(renderer);
+stage('탈것');
 await loadVehicles(); // procedural GLB vehicles (METHODS §20); world.js/life.js fall back to primitives if absent
 
 const scene = new THREE.Scene();
@@ -85,6 +93,7 @@ world.add(camera);
 world.add(createTrees(treeSpots));
 
 // ---------- sky, sun, cascaded shadows ----------
+stage('하늘');
 const atmo = await loadAtmosphere(renderer, '/hdri/plains_sunset_2k.hdr');
 scene.environment = atmo.envTex;
 const sky = createSky(atmo.hdrTex);
@@ -122,13 +131,16 @@ const setupMaterial = (m) => {
 
 // ---------- life, props, effects ----------
 const obstacles = [{ x: 1.0, z: 30 }, { x: -3.0, z: 8 }, { x: 2.6, z: -20 }, { x: 0.5, z: -70 }, { x: -3.1, z: 18 }, { x: -2.6, z: -34 }, { x: 3.1, z: -58 }];
+stage('사람들');
 const crowd = await loadCrowd({ crowd_m1: 115, crowd_m2: 105, crowd_m3: 105, crowd_f1: 36, crowd_f2: 31, crowd_f3: 51, crowd_f4: 51 }, setupMaterial, { crowd_m2: ['idle', 'walk', 'run', 'baton'] });   // the constable's right fist round his lathi (§42), and his swing (§76)
 const life = createLife(world, LAYOUT, obstacles, crowd, parked);
 const trainFolk = createTrainFolk(train, crowd);   // the people on the train: crowd bodies from what is left after the street's (§80)
+stage('소');
 const cattle = await createCattle(world, cowSpots, obstacles, setupMaterial);
 life.cows = cattle.cows;   // walkers step round cows (§53)
 // player: MPFB skinned character (falls back to the instanced capsule person if the GLB is missing)
 let avatar = null, playerVisual = null;
+stage('주인공');
 try { avatar = new Avatar(await loadCharacter('player_m', setupMaterial)); }
 catch (e) { console.warn('player GLB failed, using capsule', e); playerVisual = createPlayerVisual(life.crowdMaterial); }
 const rig = new CameraRig(camera, renderer.domElement, world, avatar ? avatar.root : playerVisual.mesh);
@@ -170,6 +182,7 @@ rig.onLockRefused = () => hud.toast(rig.lockBlocked
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement && rig.mode === 'third' && !pause.open && !worldmap.open) pause.set(true);
 });
+stage('소품');
 const propCount = await loadProps(world, LAYOUT, setupMaterial);
 const dust = createDust();
 scene.add(dust);
@@ -179,7 +192,7 @@ const markerB = createMarker('#4fc3f7');
 world.add(markerA, markerB);
 
 scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(setupMaterial); });
-const post = createPost(renderer, scene, camera);
+const post = createPost(renderer, scene, camera, { samples: PHONE ? 0 : 4 });
 // GTAO renders its depth/normal prepass with an override material that knows nothing about our
 // texture-skinned instancing (people would be stamped in bind pose), so hide the crowd for that pass.
 // Sprites ("!" over quest givers, hearts) have the same problem: the override ignores their alpha, so
@@ -360,6 +373,7 @@ function applySettings(st, changed) {
 applySettings(save.settings);
 // ---------- the river: swimming, contamination, ferry (METHODS §28) ----------
 let boatman = null;
+stage('강과 나룻배');
 try { boatman = new Avatar(await loadCharacter('crowd_m2', setupMaterial)); } catch (e) { console.warn('boatman GLB failed', e); }
 const river = createRiver({ world, rig, drive, hud, game, audio, setupMaterial, hazeUniforms, avatar, boatman, isPaused: () => pause.open });
 // ---------- full-screen world map (METHODS §29.1) ----------
@@ -943,6 +957,8 @@ function frame() {
   post.composer.render(dt);
   requestAnimationFrame(frame);
 }
+stage('첫 화면 그리기');
+window.__loaded = true;
 document.getElementById('loading').remove();
 document.getElementById('help').innerHTML = '드래그: 시점 · WASD: 이동 · Q/E: 아래/위 · Shift: 빠르게<br />1–4: 카메라 · C: 캐릭터 플레이 · H: 튜닝 · P: 기차 정지 · U: HUD 숨김<br />F 차량 · G 경적 · E 상호작용 · R 재도전 · Esc 메뉴 · 게임패드 지원';
 frame();

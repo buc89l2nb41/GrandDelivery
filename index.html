@@ -14,11 +14,38 @@
       position: fixed; right: 12px; bottom: 12px; color: #fff; font: 12px/1.5 system-ui, sans-serif;
       background: rgba(0,0,0,.45); padding: 8px 10px; border-radius: 6px; pointer-events: none;
     }
-    #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #ddd; font: 14px system-ui; }
+    #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #ddd; font: 15px system-ui; padding: 20px; text-align: center; }
+    #loaderr { margin: 0; max-width: 92vw; max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; color: #ff9a8a; font: 12px/1.45 ui-monospace, monospace; text-align: left; }
+    #loaderr:empty { display: none; }
   </style>
 </head>
 <body>
-  <div id="loading">Loading…</div>
+  <div id="loading"><span>불러오는 중…</span><pre id="loaderr"></pre></div>
+  <script>
+    // Loading screen diagnostics (METHODS §84): a phone that stays on "불러오는 중" shows why. Plain (non-module)
+    // script, so it runs even when the game module cannot be parsed (an old browser without top-level await).
+    (function () {
+      var box = document.getElementById('loading'), out = document.getElementById('loaderr');
+      function show(msg) {
+        if (!document.getElementById('loading')) return;            // already playing
+        box.dataset.err = '1';
+        box.firstChild.textContent = '게임을 시작하지 못했어요';
+        out.textContent += msg + '\n';
+      }
+      var c = document.createElement('canvas');
+      if (!c.getContext('webgl2')) show('이 브라우저는 WebGL 2를 지원하지 않아요. 최신 Chrome이나 Safari(iOS 15 이상)에서 열어 주세요.');
+      window.addEventListener('error', function (e) {
+        show('오류: ' + (e.message || (e.target && (e.target.src || e.target.href)) || e) + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : ''));
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason; show('오류: ' + (r && (r.stack || r.message) || r));
+      });
+      setTimeout(function () {
+        if (window.__loaded || !document.getElementById('loading') || box.dataset.err) return;
+        out.textContent = '1분이 지나도 끝나지 않아요. 네트워크가 느리거나 메모리가 부족할 수 있어요. (멈춘 단계: ' + box.firstChild.textContent.replace('불러오는 중… ', '') + ')';
+      }, 60000);
+    })();
+  </script>
   <div id="help">
     V: 카메라 시점 · H: 튜닝 패널 · P: 기차 정지
   </div>
