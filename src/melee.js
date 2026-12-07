@@ -96,7 +96,7 @@ export function createMelee({ rig, life, avatar, audio, police, drive, river, ca
       if (!down || e.pointerType !== 'mouse') return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), held = performance.now() - down.t;
       down = null;
-      if (moved < 6 && held < 350) attack();
+      if (moved < 12 && held < 500) attack();          // a click, not a look-drag (§36.1: was 6 px / 350 ms, too strict)
     });
   }
 

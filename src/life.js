@@ -261,13 +261,15 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       return;
     }
     if (f.dir === undefined) f.dir = Math.sign(w.pos.z - f.az) || (rng() < 0.5 ? 1 : -1);
-    const sp = 3.0;
+    // the run clip (crowd GLBs carry it since §36.2: 0.66 s per cycle at 3.6 m/s = 2.38 m per cycle); older
+    // builds without it fall back to the walk clip sped up into a hurried trot
+    const run = !!w.V.clips.run, sp = run ? 3.4 : 3.0;
     w.pos.z = wrap(w.pos.z + f.dir * sp * dt);
     const lx = nearestLane(w.pos.x);
     w.pos.x += THREE.MathUtils.clamp(lx - w.pos.x, -dt * 1.2, dt * 1.2);
     w.yaw = f.dir > 0 ? 0 : Math.PI;
-    w.phase += (dt * sp) / (1.35 * w.scale);            // the walk clip sped up: a hurried trot
-    w.V.set(w.idx, w.pos, w.yaw, w.scale, 'walk', w.phase);
+    w.phase += (dt * sp) / ((run ? 2.38 : 1.35) * w.scale);
+    w.V.set(w.idx, w.pos, w.yaw, w.scale, run ? 'run' : 'walk', w.phase);
     f.t -= dt;
     if (f.t <= 0) { w.flee = null; w.standing = false; w.clip = 'walk'; w.dir = f.dir; w.speed = w.speed > 0.5 ? w.speed : R(1.1, 1.4); }
   }

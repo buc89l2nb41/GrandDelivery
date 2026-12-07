@@ -418,7 +418,7 @@ function respawn() {
 
 function updateGame(dt) {
   const playing = rig.mode === 'third';
-  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · Shift 달리기 · V 때리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'C 키: 캐릭터로 플레이 · 1–4 카메라 프리셋 · Esc 메뉴');
+  hud.setHint(playing ? (missions.hint() || interactHint() || drive.hint() || 'WASD 이동 · Shift 달리기 · 클릭/V 때리기 · F 차량 타기 · E 상호작용 · Esc 메뉴') : 'C 키: 캐릭터로 플레이 · 1–4 카메라 프리셋 · Esc 메뉴');
   if (!playing) return;
   const p = rig.player.position;
   if (missions.active) {

@@ -4,7 +4,7 @@
  "eye_color": "brown",
  "anims": [
   "idle",
-  "walk",
+  "walk", "run",
   "sit",
   "ride",
   "chat"
