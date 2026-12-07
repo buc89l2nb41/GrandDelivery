@@ -420,6 +420,35 @@ function cowBlood(cow, v, speed) {
   blood.burst(p.x - (dx / d) * 0.35, 0.85, p.z - (dz / d) * 0.35, dx, dz, k);
   setTimeout(() => blood.burst(p.x, 0.35, p.z, dx, dz, k * 0.6), 450);
 }
+/** a pedestrian struck by vehicle v (§58): a spray from the body at hip–chest height (~1.0 m × their scale)
+ *  thrown along the vehicle's travel, more the harder the hit (k 0.6–1.3); a second, lower spray from the head
+ *  as it hits the ground (when the baked 'fall' clip lands, 0.75 of the 0.6 s car fall); then, while they lie
+ *  there, a pool that grows under the head (blood.pool a few times a second, bigger splats for harder hits)
+ *  until they start to get up. The head comes from the crowd 'head' socket, so it is where the clip put it. */
+const bleeding = [];
+function runoverBlood(w, v, speed) {
+  const k = THREE.MathUtils.clamp(0.35 + speed * 0.09, 0.6, 1.3), yaw = v.g.rotation.y, sg = Math.sign(v.driven ? v.fwd : v.cur) || 1;
+  const fx = Math.sin(yaw) * sg, fz = Math.cos(yaw) * sg;
+  blood.burst(w.pos.x - fx * 0.2, 1.0 * (w.scale || 1), w.pos.z - fz * 0.2, fx, fz, k);
+  bleeding.push({ w, k, landed: false, acc: 0 });
+}
+function bleedUpdate(dt) {
+  for (let i = bleeding.length - 1; i >= 0; i--) {
+    const b = bleeding[i], D = b.w.down;
+    if (!D || !D.car || b.w.hidden) { bleeding.splice(i, 1); continue; }
+    const fall = D.fall * 1.6;                         // life.js downStep: the clip-driven fall time
+    if (D.t < fall * 0.75) continue;
+    if (!b.w.V.socket(b.w.idx, 'head', _hm)) continue;
+    _hv.setFromMatrixPosition(_hm);
+    if (!b.landed) {                                   // the head hits the road
+      b.landed = true;
+      blood.burst(_hv.x, Math.max(0.25, _hv.y), _hv.z, D.ux, D.uz, b.k * 0.6);
+    }
+    if (D.t > fall + D.lie) continue;                  // getting up: no more pooling
+    b.acc += dt * (2 + 2 * b.k);
+    for (; b.acc >= 1; b.acc -= 1) blood.pool(_hv.x, _hv.z, 0.1 + 0.08 * b.k * Math.min(1, (D.t - fall) / 2));
+  }
+}
 life.onEvent = (type, v, w, speed) => {
   if (type === 'reclaim') hud.toast('차 주인이 돌아와 차를 타고 갔어요', 2);
   // a pedestrian run over (§48): a thud, a little blood; if you were driving: shake and heat (more when fast)
@@ -433,7 +462,7 @@ life.onEvent = (type, v, w, speed) => {
     }
   }
   if (type === 'runover') {
-    blood.burst(w.pos.x, 1.0, w.pos.z, Math.sin(v.g.rotation.y), Math.cos(v.g.rotation.y), 0.5);
+    runoverBlood(w, v, speed);
     if (v === drive.vehicle) {
       audio.sfx('punchHeavy'); shake = Math.max(shake, 0.12);
       police.addHeat(speed > 6 ? 1 : 0.5, '사람을 차로 쳤다는 신고가 들어왔어요');
@@ -695,6 +724,7 @@ function frame() {
   }
   life.update(dt, t, rig.mode === 'third' && !drive.active ? rig.player.position : null, rig.mode === 'third' ? rig.player.position : camera.position);
   police.update(dt);
+  bleedUpdate(dt);
   blood.update(dt, innerHeight * Math.min(devicePixelRatio, 1.5));
   vomit.update(dt, innerHeight * Math.min(devicePixelRatio, 1.5));
   cattle.update(dt);
