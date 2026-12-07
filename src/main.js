@@ -155,7 +155,10 @@ window.addEventListener('keydown', (e) => {
 // mouse look (METHODS §39): no lock while a menu is open; losing the lock with Esc (the browser eats that key
 // press) opens the pause menu, as Esc does without the lock
 rig.noLock = () => pause.open || worldmap.open;
-rig.onLockRefused = () => hud.toast('이 창은 마우스 잠금을 막아요 — 마우스 이동으로 시점, 화면 가장자리에서 계속 회전', 3.5);
+rig.onLockRefused = () => hud.toast(rig.lockBlocked
+  ? '이 창(앱 안 브라우저)은 마우스 가두기를 막아요 — 마우스 이동으로 시점, 가장자리에서 계속 회전. 크롬에서 열면 마우스가 잠깁니다'
+  : '이 창은 마우스 잠금을 막아요 — 마우스 이동으로 시점, 화면 가장자리에서 계속 회전', 5);
+
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement && rig.mode === 'third' && !pause.open && !worldmap.open) pause.set(true);
 });
@@ -242,6 +245,8 @@ gui.onChange(applyParams);
 
 // ---------- HUD + delivery mission ----------
 const hud = createHUD();
+// the host forbids pointer lock outright (feature policy, §65): hover look from the start, and say so once
+if (rig.lockBlocked) rig.onLockRefused();
 let hudHidden = false;
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') gui._closed ? gui.open() : gui.close();
@@ -478,6 +483,7 @@ const pause = createPause({
   save, jobs: missions.jobs, keymap, actions: ACTIONS,
   onSettings: (st, name) => { applySettings(st, name); persist(); },
   onReset: () => { clearSave(); saveDisabled = true; location.reload(); },
+  onResume: () => { if (rig.mode === 'third' && !rig.lockBlocked) rig.lockPointer(); },
 });
 let saveDisabled = false, lastSaved = '';
 function persist() {

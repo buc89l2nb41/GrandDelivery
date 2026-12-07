@@ -69,6 +69,10 @@ export class CameraRig {
     // allow-pointer-lock). After the first refusal, in 'third' mode the plain (button-up) mouse movement turns the
     // view, and while the cursor rests in the outer 9 % at the left/right edge the camera keeps turning.
     this.lockRefused = false;
+    // §65: a host whose permissions policy forbids pointer lock (the Claude app's browser pane reports
+    // allowsFeature('pointer-lock') === false) refuses every request; know it up front instead of after a click
+    this.lockBlocked = !!(document.featurePolicy && document.featurePolicy.allowsFeature && !document.featurePolicy.allowsFeature('pointer-lock'));
+    if (this.lockBlocked) { this.lockRefused = true; dom.style.cursor = 'crosshair'; }
     this.hover = null;                    // {x, w} cursor x / view width, for edge turning (update)
     document.addEventListener('pointerlockerror', () => {
       if (this.lockRefused) return;
@@ -79,7 +83,7 @@ export class CameraRig {
     dom.addEventListener('pointerleave', () => { this.hover = null; hx = hy = null; });
     let dragging = false, lx = 0, ly = 0;
     dom.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' && e.button === 0 && this.mode === 'third' && !this.pointerLocked() && !this.noLock?.()) this.lockPointer();
+      if (e.pointerType === 'mouse' && e.button === 0 && this.mode === 'third' && !this.lockBlocked && !this.pointerLocked() && !this.noLock?.()) this.lockPointer();
       if (this.pointerLocked()) return;
       dragging = true; lx = e.clientX; ly = e.clientY;
       try { dom.setPointerCapture(e.pointerId); } catch (_) { /* a lock request in flight / refused: drag still works */ }

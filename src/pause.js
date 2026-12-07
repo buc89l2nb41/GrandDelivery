@@ -30,7 +30,7 @@ const JOB_FMT = {
   river: (r) => `최단 ${r.best.toFixed(1)}초`,
 };
 
-export function createPause({ save, jobs, onSettings, onReset, keymap = null, actions = [] }) {
+export function createPause({ save, jobs, onSettings, onReset, onResume = () => {}, keymap = null, actions = [] }) {
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
   const el = document.createElement('div'); el.id = 'pause';
   el.innerHTML = `<div class="box">
@@ -58,7 +58,9 @@ export function createPause({ save, jobs, onSettings, onReset, keymap = null, ac
       onSettings(save.settings, name);
     });
   }
-  q('.resume').addEventListener('click', () => set(false));
+  // the button click is a user gesture, so the game can take the mouse back right away (§65); Esc cannot (a key
+  // press that closes the menu does not let a page lock the pointer), there the next click on the view does it
+  q('.resume').addEventListener('click', () => { set(false); onResume(); });
   q('.reset').addEventListener('click', () => { if (confirm('돈과 기록을 모두 지울까요?')) onReset(); });
 
   if (keymap) q('.keyreset').addEventListener('click', () => { keymap.reset(); render(); });
