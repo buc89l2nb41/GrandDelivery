@@ -1,4 +1,4 @@
-# GrandDelivery 히어로 씬 — 구현 방법 정리
+# GrandDelivery — 구현 방법 정리
 
 인도 소도시 거리(약 190 m)를 Three.js로 "잘 만든 실사풍"으로 구현하면서 쓴 방법을 모은 문서입니다.
 모든 작업은 코드, 스크립트, 헤드리스 Blender, CC0 에셋으로 했고, 사람이 모델링 툴을 직접 만지지 않았습니다.
@@ -775,7 +775,7 @@ npm run vehicles:compress   # node tools/build_vehicles.mjs assets_src/vehicles 
 | 11 | 미니맵 경로선, 차량 색 | `hud.js` `drawMap({route, near})` | 목표까지 점선을 긋습니다. 차량 색: 교통은 노랑, 주차는 초록, 내 차는 흰색, F로 탈 수 있는 차는 깜빡입니다. 주차·운전 차는 방향대로 돌려 그립니다. |
 | 12 | ₹ 팝업 | `hud.js` `moneyPop`, `main.js` | 매 프레임 `game.money` 변화를 감지해 +초록/−빨강 글자를 띄우고 동전 소리를 냅니다. 어떤 보상 경로든 따로 연결하지 않아도 됩니다. |
 | 13 | 일시정지·설정 **Esc** | `pause.js` | 시뮬레이션을 멈추고 마지막 프레임만 다시 그립니다. 조작법, 사이드 잡 기록, 음량, 마우스 감도, 화질을 보여줍니다. 탭이 숨겨지면 자동으로 멈춥니다. |
-| 14 | 저장 | `save.js`, `main.js` `persist()` | `localStorage['heroScene.save.v1']`에 돈, 기록, 고스트, 설정을 JSON으로 둡니다. 5초마다와 `beforeunload` 때, 바뀐 경우만 씁니다. 깨진 데이터는 기본값으로 돌립니다. |
+| 14 | 저장 | `save.js`, `main.js` `persist()` | `localStorage['grandDelivery.save.v1']`에 돈, 기록, 고스트, 설정을 JSON으로 둡니다. 5초마다와 `beforeunload` 때, 바뀐 경우만 씁니다. 깨진 데이터는 기본값으로 돌립니다. |
 | 15 | 사이드 잡 기록 | `missions.js` `SCORE` | 택시는 요금(높을수록), 차이는 남은 초(높을수록), 가우리는 걸린 초(낮을수록), 트라이얼은 기록(낮을수록). 시작 2.6초 뒤 "최고 기록 — 도전!"을 띄우고, 깨면 "신기록!"과 팡파르를 냅니다. 시작 링 5 m 안에서 힌트로 조건과 기록을 보여줍니다. |
 | 16 | 트라이얼 고스트 | `missions.js` | 0.1초마다 플레이어 위치를 기록하고, 신기록이면 경로를 저장합니다. 다음 도전 때 보라색 반투명 캡슐이 같은 시각 위치를 보간해서 달립니다. |
 | 17 | 재도전 **R** | `missions.js` `retry()` | 실패 후 10초 안에 R을 누르면 시작 링으로 갑니다. 운전 중이면 차와 함께, 남쪽을 보고 섭니다. 포기(X)에는 제안하지 않습니다. |
@@ -2453,3 +2453,12 @@ npm run vehicles:compress   # node tools/build_vehicles.mjs assets_src/vehicles 
   - 게임이 끝까지 로드되었습니다. 군중, 소, 차량, 텍스처, HDRI, basis wasm 요청이 모두 200이었습니다.
   - 콘솔 오류는 없었습니다.
   - `npm ci --dry-run`으로 lock 파일이 정상인지 확인했습니다.
+
+## 82. "Hero Scene" 표기 지우기 (사용자 요청 "HeroScene이라는 표현이 들어가있는건 다 지워줬으면 좋겠어")
+- **무엇:** 저장소에 남아 있던 'Hero Scene' / '히어로 씬' / `heroScene` 표기를 모두 GrandDelivery로 바꿨습니다.
+  - README 제목과 소개 문장
+  - 이 문서 제목
+  - 저장 키 `heroScene.save.v1` → `grandDelivery.save.v1`(`save.js`, §24 표)
+  - 폴더명 `hero-scene`과 탭 제목은 §81 전에 이미 바꿨습니다.
+- **주의:** 저장 키가 바뀌어서 이전 키로 저장된 진행(돈, 기록, 고스트, 설정)은 읽지 않고 기본값으로 시작합니다. 아직 배포 전이라 로컬 테스트 데이터만 해당되므로 이전 키를 옮겨 읽는 코드는 넣지 않았습니다. 그 코드를 넣으면 옛 이름이 코드에 남기 때문이기도 합니다.
+- **검증:** `git grep -iE "hero[ _-]?scene|heroScene|히어로 씬"`의 결과가 0건입니다. `npm run build`도 성공했습니다.

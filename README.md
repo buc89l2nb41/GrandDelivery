@@ -1,6 +1,6 @@
-# GrandDelivery — Hero Scene (Three.js)
+# GrandDelivery (Three.js)
 
-인도 소도시 거리 히어로 씬. 오리지널 IP, 가상 브랜드만 사용.
+인도 소도시 거리를 배달원으로 누비는 오픈월드 게임. 오리지널 IP, 가상 브랜드만 사용.
 
 ```
 npm install

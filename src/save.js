@@ -1,6 +1,6 @@
 // Save data in localStorage (METHODS §24.4): money, side-job records (best + wins), the time-trial ghost
 // and the settings. One JSON blob, versioned; a corrupt or missing blob falls back to defaults.
-const KEY = 'heroScene.save.v1';
+const KEY = 'grandDelivery.save.v1';
 const DEFAULTS = () => ({ money: 1250, records: {}, ghost: null, settings: { volume: 0.8, sens: 1, quality: 'high', bright: 1 } });
 
 export function loadSave() {
