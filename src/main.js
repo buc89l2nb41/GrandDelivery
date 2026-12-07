@@ -17,6 +17,7 @@ import { createHUD, createMarker } from './hud.js';
 import { loadVehicles } from './vehicles.js';
 import { createDriving } from './drive.js';
 import { createMissions } from './missions.js';
+import { buildTunnels, TUNNEL } from './tunnels.js';
 import { createAudio } from './audio.js';
 import { loadSave, writeSave, clearSave } from './save.js';
 import { createPause } from './pause.js';
@@ -74,6 +75,7 @@ scene.fog = new THREE.FogExp2(0xffffff, 0.01); // enables USE_FOG; colour/densit
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 2500);
 
 const { world, train, treeSpots, cowSpots, parked, solids } = buildWorld();
+const tunnels = buildTunnels(world);                // a hill and a portal at each end of the line (§69)
 scene.add(world);
 world.add(camera);
 world.add(createTrees(treeSpots));
@@ -179,7 +181,7 @@ const post = createPost(renderer, scene, camera);
 {
   const gtaoRender = post.gtao.render.bind(post.gtao);
   const crowdMeshes = Object.values(crowd).map((V) => V.mesh);
-  const flat = () => { try { return [...crowdMeshes, ...hearts, ...missions.jobs.map((J) => J.bang)]; } catch { return crowdMeshes; } };   // before those exist (warm-up render)
+  const flat = () => { try { return [...crowdMeshes, ...tunnels.veils, ...hearts, ...missions.jobs.map((J) => J.bang)]; } catch { return [...crowdMeshes, ...tunnels.veils]; } };   // before those exist (warm-up render); tunnel veils (§69) too
   post.gtao.render = (...a) => {
     const hide = flat().filter((m) => m.visible);
     for (const m of hide) m.visible = false;
@@ -815,7 +817,9 @@ function frame() {
   placeEye();
   if (params.trainRunning) {
     train.position.z -= params.trainSpeed * dt;
-    if (train.position.z + train.userData.length < LAYOUT.zMin - 200) train.position.z = LAYOUT.zMax + 120;
+    // §69: out of the north tunnel, into the south one; moved back only once the last coach is inside, and put
+    // with its front just inside the north portal (the whole 174 m train fits in the 190 m bore)
+    if (train.position.z + train.userData.length < TUNNEL.south - 4) train.position.z = TUNNEL.north + 4;
   }
   life.update(dt, t, rig.mode === 'third' && !drive.active ? rig.player.position : null, rig.mode === 'third' ? rig.player.position : camera.position);
   police.update(dt);
