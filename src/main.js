@@ -246,7 +246,7 @@ const DROPS = [
   { x: 5.0, z: -62, name: '라주 모바일 포인트' }, { x: -4.6, z: -88, name: '굽타 키라나 스토어' }, { x: 5.2, z: -30, name: '쿠마르 사이클 웍스' },
 ];
 const save = loadSave();              // money, records, ghost, settings (METHODS §24.4)
-const game = { state: 'pickup', drop: DROPS[0], dropIdx: 0, timer: 0, money: save.money, health: 100, hitCd: 0, sinceHit: 10 };
+const game = { state: 'pickup', drop: DROPS[0], dropIdx: 0, timer: 0, money: save.money, health: 100, breath: 100, hitCd: 0, sinceHit: 10 };
 const audio = createAudio();
 for (const ev of ['keydown', 'pointerdown']) window.addEventListener(ev, () => audio.unlock());
 let shake = 0;

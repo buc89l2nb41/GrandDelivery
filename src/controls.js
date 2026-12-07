@@ -225,7 +225,7 @@ export class CameraRig {
       if (this.mode === 'free') { this.yaw -= rx * 2.2 * dt; this.pitch = THREE.MathUtils.clamp(this.pitch - ry * 1.6 * dt, -1.5, 1.5); }
       else { this.camYaw -= rx * 2.6 * dt * this.sens; this.camPitch = THREE.MathUtils.clamp(this.camPitch - ry * 1.6 * dt, -0.9, 0.5); this.sinceDrag = 0; }
     }
-    const MAP = { 0: 'KeyF', 2: 'KeyG', 3: 'KeyE', 5: 'KeyQ', 8: 'KeyX', 9: 'Escape', 12: 'KeyV', 11: 'KeyR', 10: 'Space', 13: 'KeyM' };   // RB attack, d-pad up view
+    const MAP = { 0: 'KeyF', 2: 'KeyG', 3: 'KeyE', 4: 'KeyC', 5: 'KeyQ', 8: 'KeyX', 9: 'Escape', 12: 'KeyV', 11: 'KeyR', 10: 'Space', 13: 'KeyM' };   // RB attack, LB dive, d-pad up view
     for (const [i, code] of Object.entries(MAP)) {
       const now = b(+i), was = !!this.padPrev[i];
       if (now !== was) emitKey(now ? 'keydown' : 'keyup', code);
@@ -295,7 +295,8 @@ export class CameraRig {
         }
       }
       const right2 = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).multiplyScalar(this.vs); // over-the-shoulder
-      const pivot = this.player.position.clone().add(new THREE.Vector3(0, this.vh, 0)).add(right2);
+      // diving (river.js §50) lowers the pivot so the follow camera goes under with the swimmer
+      const pivot = this.player.position.clone().add(new THREE.Vector3(0, this.vh - (this.pivotDrop || 0), 0)).add(right2);
       const bx = this.bounds(pivot.z);
       pivot.x = THREE.MathUtils.clamp(pivot.x, bx[0], bx[1] + 1);
       const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch));

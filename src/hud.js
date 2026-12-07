@@ -69,6 +69,10 @@ const CSS = `
 #hud .pop.neg { color: #ff7a6b; }
 #hud .tox { width: 220px; height: 8px; border-radius: 5px; background: rgba(0,0,0,.45); overflow: hidden; margin: 6px 0 0 auto; border: 1px solid rgba(255,255,255,.2); display: none; }
 #hud .tox > div { height: 100%; width: 0; background: linear-gradient(90deg, #9ccc65, #827717); transition: width .25s; }
+#hud .breath { width: 220px; height: 8px; border-radius: 5px; background: rgba(0,0,0,.45); overflow: hidden; margin: 6px 0 0 auto; border: 1px solid rgba(255,255,255,.2); display: none; }
+#hud .breath > div { height: 100%; width: 100%; background: linear-gradient(90deg, #4fc3f7, #b3e5fc); transition: width .2s; }
+#hud .breath.low > div { background: linear-gradient(90deg, #ef5350, #ffab91); }
+#hud .breathlabel { font-size: 11px; letter-spacing: .12em; opacity: .8; margin-top: 3px; display: none; color: #b3e5fc; }
 #hud .toxlabel { font-size: 11px; letter-spacing: .12em; opacity: .8; margin-top: 3px; display: none; color: #c5e1a5; }
 #hud .grime { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(85,105,30,.65) 100%); }
 #hud .under { position: absolute; inset: 0; display: none; overflow: hidden; background: radial-gradient(ellipse at 50% 20%, rgba(120,118,50,.18), rgba(28,30,10,.55) 85%); }
@@ -93,7 +97,7 @@ export function createHUD() {
   const lens = document.createElement('div'); lens.className = 'lens'; document.body.appendChild(lens);
   root.innerHTML = `
     <div class="mission"><div class="tag">DELIVERY · डिलीवरी</div><div class="title"></div><div class="hi"></div><ul></ul><div class="timer"></div></div>
-    <div class="stats"><div class="money"><small>₹</small><span>0</span></div><div class="bar"><i class="lag"></i><div></div><i class="flash"></i></div><div class="barlabel">HEALTH</div><div class="tox"><div></div></div><div class="toxlabel">오염 · CONTAMINATION</div><div class="heat"></div></div>
+    <div class="stats"><div class="money"><small>₹</small><span>0</span></div><div class="bar"><i class="lag"></i><div></div><i class="flash"></i></div><div class="barlabel">HEALTH</div><div class="tox"><div></div></div><div class="toxlabel">오염 · CONTAMINATION</div><div class="breath"><div></div></div><div class="breathlabel">숨 · BREATH</div><div class="heat"></div></div>
     <div class="map"><canvas width="380" height="380"></canvas></div>
     <div class="under"></div><div class="grime"></div><div class="toast"></div><div class="hint"></div><div class="hit"></div><div class="lowvig"></div>
     <div class="speedo"><b>0</b><span>KM/H</span></div><div class="nav"><i></i><span></span></div><div class="pops"></div>`;
@@ -162,6 +166,12 @@ export function createHUD() {
       q('.tox').style.display = q('.toxlabel').style.display = on ? 'block' : 'none';
       if (on) q('.tox > div').style.width = `${Math.min(100, v)}%`;
       q('.grime').style.opacity = Math.min(1, v / 80).toFixed(2);
+    },
+    /** breath while diving (river.js §50): shown only when not full; red under 25 */
+    setBreath(v) {
+      const on = v < 99.5;
+      q('.breath').style.display = q('.breathlabel').style.display = on ? 'block' : 'none';
+      if (on) { q('.breath > div').style.width = `${Math.max(0, v)}%`; q('.breath').classList.toggle('low', v < 25); }
     },
     /** murky full-screen tint while the camera is below the river surface */
     setUnderwater(on) { q('.under').style.display = on ? 'block' : 'none'; },

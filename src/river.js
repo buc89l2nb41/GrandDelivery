@@ -263,6 +263,8 @@ function createSplash(parent, ripples) {
       if (k >= 0.3) { const f = foam[nextFoam++ % foam.length]; f.age = 0; f.life = 1.6 + k; f.size = 0.9 + 1.1 * k; f.m.rotation.y = R() * 6.28; f.m.position.set(x, Rv.water + 0.02, z); f.m.visible = true; }
     },
     /** one drop falling off a wet body at (x, y, z) */
+    /** an air bubble rising from (x, y, z) under water; pops into a tiny ring at the surface (§50) */
+    bubble(x, y, z) { emit(3, x, y, z, (R() - 0.5) * 0.15, 0.7 + R() * 0.4, (R() - 0.5) * 0.15, 0.008 + R() * 0.012, 4, 0.7); },
     drip(x, y, z) { emit(2, x, y, z, (R() - 0.5) * 0.2, -0.2 - R() * 0.4, (R() - 0.5) * 0.2, 0.012 + R() * 0.012, 0.7, 0.8); },
     update(dt, viewH) {
       mat.uniforms.uScale.value = viewH * 0.5 * 1.7;
@@ -281,10 +283,14 @@ function createSplash(parent, ripples) {
         age[i] += dt;
         const o = i * 3, k = kind[i];
         if (k === 1) { vel[o + 1] -= 0.4 * dt; const dr = Math.exp(-dt * 1.5); vel[o] *= dr; vel[o + 2] *= dr; size[i] += dt * 0.5; }
+        else if (k === 3) {                                               // bubble: wobbles up, pops at the surface
+          vel[o] += (Math.random() - 0.5) * dt * 0.8; vel[o + 2] += (Math.random() - 0.5) * dt * 0.8;
+          if (pos[o + 1] >= Rv.water - 0.02) { age[i] = life[i]; alpha[i] = 0; if (ringBudget >= 1 && Math.random() < 0.3) { ringBudget -= 1; ripples.spawn(pos[o], pos[o + 2], 0.1, 0.6); } continue; }
+        }
         else vel[o + 1] -= 9.8 * dt;
         pos[o] += vel[o] * dt; pos[o + 1] += vel[o + 1] * dt; pos[o + 2] += vel[o + 2] * dt;
         const u = age[i] / life[i];
-        alpha[i] = k === 1 ? a0[i] * Math.min(1, u * 6) * (1 - u) : a0[i] * (1 - Math.max(0, u - 0.8) * 5);
+        alpha[i] = k === 1 ? a0[i] * Math.min(1, u * 6) * (1 - u) : a0[i] * (1 - Math.max(0, u - 0.8) * 5);   // bubbles (3) too
         if (k === 0 && vel[o + 1] < 0 && pos[o + 1] < Rv.water) {          // back into the river
           age[i] = life[i]; alpha[i] = 0;
           if (ringBudget >= 1 && size[i] > 0.02 && Math.random() < 0.25) { ringBudget -= 1; ripples.spawn(pos[o], pos[o + 2], 0.12 + size[i] * 3, 0.7); }
@@ -375,7 +381,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   const SEAT = new THREE.Vector3(0, 0.0, 0.7);
 
   // swimmer state
-  const st = { surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
+  const st = { dive: 0, diveV: 0, sub: 0, bubbleT: 0, diveTold: false, surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
   const wetU = avatar ? applyWetness(avatar.root) : null;   // wet clothes/skin/hair after the river (§33)
   const prints = createFootprints(world, setupMaterial);    // wet shoe prints on dry ground (§34)
   st.feetWater = 0; st.strideAcc = 0; st.side = 1;
@@ -580,7 +586,27 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     const g = groundAt(p.x, p.z), depth = Rv.water - g, deep = depth > 1.35;
     const moving = rig.moveSpeed > 0.1;
     st.blend += ((moving ? 1 : 0) - st.blend) * Math.min(1, dt * 3);
-    const target = deep ? Rv.water - THREE.MathUtils.lerp(1.5, 1.12, st.blend) : g;
+    // diving (§50): while swimming, hold C to go down (1.3 m/s), Space to come up (1.6 m/s); let go and you float
+    // back up slowly (0.45 m/s). st.dive = metres below the surface-swim height, kept off the bed (hips ≥ 0.35 m
+    // above it). st.sub (0..1) = how far under the head is; it lowers the camera pivot so the follow camera goes
+    // under with you, tips the body flat (head down while descending), costs breath and soaks up more filth.
+    const surfY = Rv.water - THREE.MathUtils.lerp(1.5, 1.12, st.blend);
+    if (deep && st.swim && !st.air) {
+      const down = rig.keys.has('KeyC'), up = rig.keys.has('Space');
+      const want = down ? -1.3 : up ? 1.6 : 0.45;
+      st.diveV += (want - st.diveV) * Math.min(1, dt * 4);
+      const maxDive = Math.max(0, surfY - (g - H + 0.35));
+      st.dive = THREE.MathUtils.clamp(st.dive - st.diveV * dt, 0, maxDive);
+      if (down && !st.diveTold) { st.diveTold = true; hud.toast('잠수 — C 누르고 있기: 내려가기 · Space: 올라가기 · 숨이 떨어지면 체력이 줄어요', 3.2); }
+    } else { st.dive = Math.max(0, st.dive - dt * 2); st.diveV = 0; }
+    const wasSub = st.sub > 0.5;
+    st.sub = THREE.MathUtils.clamp((st.dive - 0.3) / 0.5, 0, 1);
+    rig.pivotDrop = 1.1 * st.sub;
+    if (wasSub && st.sub <= 0.5) { audio.sfx('splash'); ripples.spawn(p.x, p.z, 1.0, 1.4); splash.burst(p.x, p.z, 0.35); hud.toast('푸하!', 0.8); }
+    if (!wasSub && st.sub > 0.5) { ripples.spawn(p.x, p.z, 0.9, 1.3); splash.burst(p.x, p.z, 0.2); }
+    // a thin stream of bubbles from the mouth while under
+    if (st.sub > 0.5 && (st.bubbleT -= dt) <= 0) { st.bubbleT = 0.12 + Math.random() * 0.25; splash.bubble(p.x + (Math.random() - 0.5) * 0.2, p.y + H + 0.25, p.z + (Math.random() - 0.5) * 0.2); }
+    const target = deep ? surfY - st.dive : g;
     // jump (METHODS §29.2): only from firm footing (not swimming, not in waist-deep water), 4.6 m/s up
     // = about 1.1 m of air and 0.95 s aloft; jumping off the ghat or the wall ends in the river
     if (rig.jumpReq) {
@@ -639,28 +665,39 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
       }
     }
     // 3) water slows you down; the current carries a swimmer downstream
-    rig.speeds = st.swim ? [1.1, 1.9] : st.wet ? [0.8, 1.3] : g < -0.01 ? [1.3, 3.2] : null;
+    rig.speeds = st.sub > 0.5 ? [1.3, 2.2] : st.swim ? [1.1, 1.9] : st.wet ? [0.8, 1.3] : g < -0.01 ? [1.3, 3.2] : null;
     if (st.swim) {
       p.x = THREE.MathUtils.clamp(p.x + flowAt(p.z) * 0.6 * dt, Rv.xMin, Rv.xMax);
-      if (moving && (st.strokeT -= dt * (rig.moveSpeed / 1.1)) <= 0) { st.strokeT = 1.3; audio.sfx('stroke'); ripples.spawn(p.x, p.z, 0.9, 1.4); splash.burst(p.x, p.z, 0.12); }
+      if (st.sub > 0.5) { /* under: no surface strokes */ }
+      else if (moving && (st.strokeT -= dt * (rig.moveSpeed / 1.1)) <= 0) { st.strokeT = 1.3; audio.sfx('stroke'); ripples.spawn(p.x, p.z, 0.9, 1.4); splash.burst(p.x, p.z, 0.12); }
       if (!moving && (st.surfaceT -= dt) <= 0) { st.surfaceT = 1.6; ripples.spawn(p.x, p.z, 0.6, 1.6); }
     }
     // 4) tip the avatar forward about its hips for the breaststroke (the clips are authored upright)
     if (avatar) {
-      const want = st.swim ? THREE.MathUtils.lerp(0.15, 1.15, st.blend) : 0;
+      // flat out under water, head dipping while going down (§50)
+      const want = st.swim ? THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.15, 1.15, st.blend), 1.45 + 0.3 * THREE.MathUtils.clamp(-st.diveV, 0, 1), st.sub) : 0;
       st.tilt += (want - st.tilt) * Math.min(1, dt * 5);
       avatar.root.rotation.x = st.tilt;
       avatar.root.position.set(0, H - H * Math.cos(st.tilt), -H * Math.sin(st.tilt));
       // knocked flat by the constable's lathi (police.js, §40): fall over backwards about the feet
       if (rig.downTilt > 0) { avatar.root.rotation.x = -rig.downTilt; avatar.root.position.set(0, 0.12 * Math.sin(rig.downTilt), 0); }
     }
+    breathTick(dt);
     toxicTick(dt, st.wet);
+  }
+
+  /** breath (§50): 100 = full; ~22 s under water, then drowning costs 8 health/s. Refills in ~2.5 s above. */
+  function breathTick(dt) {
+    if (st.sub > 0.5) game.breath = Math.max(0, game.breath - dt * 100 / 22);
+    else game.breath = Math.min(100, game.breath + dt * 40);
+    if (game.breath <= 0) { game.health -= dt * 8; game.sinceHit = 0; if ((st.gaspT = (st.gaspT || 0) - dt) <= 0) { st.gaspT = 1.2; hud.hit(); } }
+    hud.setBreath(game.breath);
   }
 
   /** contamination (0..100): rises while you are in the water (faster swimming, faster still with the head
    *  under), drains slowly on land; above 25 it eats health and stops the natural regeneration. */
   function toxicTick(dt, wet) {
-    if (wet) game.toxic = Math.min(100, game.toxic + dt * (st.swim ? 1.6 : 0.7));
+    if (wet) game.toxic = Math.min(100, game.toxic + dt * (st.sub > 0.5 ? 3.2 : st.swim ? 1.6 : 0.7));
     else game.toxic = Math.max(0, game.toxic - dt * 1.5);
     if (game.toxic > 25) { game.health -= dt * (game.toxic - 25) / 20; game.sinceHit = 0; }
     hud.setToxic(game.toxic);
@@ -669,6 +706,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   function reset() {
     if (ferry.rider) { ferry.rider = false; rig.locked = false; }
     st.swim = st.wet = false; st.vy = 0; game.toxic = 0; rig.speeds = null;
+    st.dive = st.diveV = st.sub = 0; rig.pivotDrop = 0; game.breath = 100; hud.setBreath(100);
     if (wetU) { wetU.uWet.value = 0; st.wetH = 0; }
     st.feetWater = 0; prints.clear();
     if (avatar) { avatar.root.rotation.x = 0; avatar.root.position.set(0, 0, 0); }
@@ -677,6 +715,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   return {
     group, ferry, pre, update, hint, reset, flowAt, rubbish, splash, wetness: wetU, prints,
     get swimming() { return st.swim; },
+    get submerged() { return st.sub > 0.5; },
     get wet() { return st.wet; },
     get riding() { return ferry.rider; },
   };
