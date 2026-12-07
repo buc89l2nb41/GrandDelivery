@@ -374,7 +374,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   const SEAT = new THREE.Vector3(0, 0.0, -1.95);          // pelvis over the stern thwart (z −1.9), facing the bow
 
   // swimmer state
-  const st = { wRetchT: 0, swallow: 0, retchT: 0, retchLock: false, dryT: 0, lastRetch: -99, dive: 0, diveV: 0, sub: 0, bubbleT: 0, diveTold: false, surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
+  const st = { retchE: 0, purge: false, wRetchT: 0, swallow: 0, retchT: 0, retchLock: false, dryT: 0, lastRetch: -99, dive: 0, diveV: 0, sub: 0, bubbleT: 0, diveTold: false, surfacedT: -9, dripT: 0, under: false, haze: null, air: false, swim: false, wet: false, floor: 0, vy: 0, blend: 0, tilt: 0, prevX: 0, prevZ: 0, warned: 0, strokeT: 0, surfaceT: 0 };
   const wetU = avatar ? applyWetness(avatar.root) : null;   // wet clothes/skin/hair after the river (§33)
   const prints = createFootprints(world, setupMaterial);    // wet shoe prints on dry ground (§34)
   st.feetWater = 0; st.strideAcc = 0; st.side = 1;
@@ -806,19 +806,22 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     if (st.sub > 0.5) st.swallow += dt; else if (st.swim) st.swallow += dt * 0.15;
     const inW = p.y < Rv.water - 0.03 && p.z < Rv.north && p.z > Rv.south;
     if (st.retchT > 0) {
-      const ph0 = ((RETCH_DUR - st.retchT) / RETCH_LOOP) % 1;
-      st.retchT -= dt;
-      const ph1 = ((RETCH_DUR - st.retchT) / RETCH_LOOP) % 1;
+      const ph0 = (st.retchE / RETCH_LOOP) % 1;
+      st.retchT -= dt; st.retchE += dt;
+      const ph1 = (st.retchE / RETCH_LOOP) % 1;
       if (ph0 < 0.4 && ph1 >= 0.4) { audio.sfx('retch'); game.toxic = Math.max(0, game.toxic - 12); hud.setToxic(game.toxic); }
+      // §79: out of the river it does not stop at two heaves: another loop of the clip as long as any
+      // contamination is left (each heave −12 on top of the 3/s drain); it ends with the loop in which it hits 0
+      if (st.retchT <= 0 && st.purge && game.toxic > 0 && !(rig.downTilt > 0) && !inW && !drive.active) st.retchT += RETCH_LOOP;
       if (st.retchT <= 0 || rig.downTilt > 0 || inW || drive.active) stopRetch();
     } else if (!inW && !st.air && !(rig.downTilt > 0) && !rig.locked) {   // §78: downTilt starts undefined (=== 0 never held until a knockdown)
       st.dryT += dt;
-      // §78: just out of the water badly contaminated (> 55) you bring it up too, once, as soon as you are on dry
+      // §78: just out of the water contaminated (> 25 since §79, where it starts to hurt) you bring it up, as soon as you are on dry
       // ground (st.fresh: set while in the water), whatever you swallowed and whether or not you retched in it
-      const sick = (st.swallow >= 2.5 || (st.fresh && game.toxic > 55)) && st.dryT > 0.6;
+      const sick = (st.swallow >= 2.5 || (st.fresh && game.toxic > 25)) && st.dryT > 0.6;
       const queasy = game.toxic > 55 && t - st.lastRetch > 25 && Math.random() < dt * 0.06;
       if (sick || queasy) {
-        st.retchT = RETCH_DUR; st.lastRetch = t; st.swallow = 0; st.dryT = 0; st.fresh = false;
+        st.retchT = RETCH_DUR; st.retchE = 0; st.purge = sick; st.lastRetch = t; st.swallow = 0; st.dryT = 0; st.fresh = false;
         rig.locked = true; st.retchLock = true;
         hud.toast(sick ? '우웩… 강물을 너무 많이 삼켰어요' : '속이 뒤집혀요… 오염이 심해요', 2.4);
       }
@@ -857,7 +860,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     hud.toast('우웩… 강물 속에서 속이 뒤집혀요 — 오염이 심해요', 2.4);
   }
   function stopRetch() {
-    st.retchT = 0;
+    st.retchT = 0; st.purge = false;
     if (st.retchLock) { st.retchLock = false; rig.locked = false; }
   }
 
@@ -900,7 +903,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     get waterHeave() { return waterHeave(); },
     /** debug / scripted: retch now as if you had swallowed too much (ignored in water or when locked) */
     retchNow() { st.swallow = 9; st.dryT = 1; },
-    get retchPhase() { return st.retchT > 0 ? ((RETCH_DUR - st.retchT) / RETCH_LOOP) % 1 : -1; },
+    get retchPhase() { return st.retchT > 0 ? (st.retchE / RETCH_LOOP) % 1 : -1; },
     get wet() { return st.wet; },
     get riding() { return ferry.rider; },
     /** next to the waiting ferryman: E is his (main.js leaves it alone) */
