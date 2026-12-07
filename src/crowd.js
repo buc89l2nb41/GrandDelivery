@@ -9,6 +9,9 @@ import * as THREE from 'three';
 import { loaders } from './materials.js';
 
 const FPS = 30;
+// bones whose per-frame transforms are also kept on the CPU (METHODS §41): props held in a hand follow the
+// instanced, GPU-skinned body exactly because they read the same baked frames
+const SOCKETS = ['hand_r', 'hand_l'];
 
 const SKIN_GLSL = /* glsl */`
 attribute vec4 skinIndex; attribute vec4 skinWeight;
@@ -36,6 +39,9 @@ function bake(src) {
   for (const c of src.animations) { clips[c.name] = { start: rows, frames: Math.max(2, Math.round(c.duration * FPS) + 1), duration: c.duration }; rows += clips[c.name].frames; }
   const data = new Float32Array(nb * 16 * rows);
   const m = new THREE.Matrix4();
+  // sockets: the bone's transform in the mesh's own space (bindMatrixInverse · bone.matrixWorld), 16 floats a row
+  const sockets = {};
+  for (const n of SOCKETS) { const b = sm.skeleton.bones.find((o) => o.name === n); if (b) sockets[n] = { bone: b, data: new Float32Array(16 * rows) }; }
   for (const c of src.animations) {
     const info = clips[c.name];
     const action = mixer.clipAction(c).play();
@@ -48,19 +54,22 @@ function bake(src) {
         m.premultiply(sm.bindMatrixInverse).multiply(sm.bindMatrix);
         m.toArray(data, ((info.start + f) * nb + b) * 16);
       }
+      for (const S of Object.values(sockets)) m.copy(sm.bindMatrixInverse).multiply(S.bone.matrixWorld).toArray(S.data, (info.start + f) * 16);
     }
     action.stop();
   }
   const tex = new THREE.DataTexture(data, nb * 4, rows, THREE.RGBAFormat, THREE.FloatType);
   tex.minFilter = tex.magFilter = THREE.NearestFilter;
   tex.needsUpdate = true;
-  return { sm, tex, clips };
+  return { sm, tex, clips, sockets };
 }
 
 export class CrowdVariant {
   constructor(name, src, max, setupMaterial) {
-    const { sm, tex, clips } = bake(src);
-    this.name = name; this.clips = clips; this.max = max; this.used = 0;
+    const { sm, tex, clips, sockets } = bake(src);
+    this.name = name; this.clips = clips; this.sockets = sockets;
+    this.max = max; this.used = 0;
+    this.inst = [];                   // last pose per instance (for socket())
     const geo = sm.geometry.clone();
     this.aFrame = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.aTint = new THREE.InstancedBufferAttribute(new Float32Array(max * 3).fill(1), 3);
@@ -126,7 +135,24 @@ export class CrowdVariant {
     const c = this.clips[clip] || this.clips.idle;
     const f = (((phase % 1) + 1) % 1) * (c.frames - 1);
     const f0 = Math.floor(f);
-    this.aFrame.setXYZ(i, c.start + f0, c.start + Math.min(f0 + 1, c.frames - 1), f - f0);
+    const rA = c.start + f0, rB = c.start + Math.min(f0 + 1, c.frames - 1), w = f - f0;
+    this.aFrame.setXYZ(i, rA, rB, w);
+    const I = this.inst[i] || (this.inst[i] = { m: new THREE.Matrix4() });
+    I.m.copy(_m); I.rA = rA; I.rB = rB; I.w = w;
+  }
+
+  /**
+   * Where bone `name` of instance i is right now, in the crowd mesh's parent space (the street group), written
+   * to `out` (Matrix4). Uses the frame rows and blend of the last set() call, i.e. exactly what the vertex
+   * shader draws. Returns null if the bone was not kept (SOCKETS) or the instance was never set.
+   */
+  socket(i, name, out) {
+    const S = this.sockets[name], I = this.inst[i];
+    if (!S || !I) return null;
+    const a = S.data, oA = I.rA * 16, oB = I.rB * 16, e = out.elements;
+    // blend the two rows element-wise (neighbouring frames 1/30 s apart: the rotation part stays near-orthonormal)
+    for (let k = 0; k < 16; k++) e[k] = a[oA + k] * (1 - I.w) + a[oB + k] * I.w;
+    return out.premultiply(I.m);
   }
 
   flush() {

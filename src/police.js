@@ -15,8 +15,14 @@ import * as THREE from 'three';
 import { capsule, capsuleHit } from './collide.js';
 
 const R_VEH = { auto: 1.15, bike: 0.8 };
-const HIT_PH = [0.25, 0.75];
-const _ax = new THREE.Vector3();
+// the punch clip jabs the right hand at phase 0.25 and the left at 0.75 (tools/anim_gait.py pose_punch): only the
+// right one, the hand with the lathi, lands a blow; the left jab is just a shove of the guard
+const HIT_PH = [0.25];
+// the cane in the right-hand bone's frame (bone +y runs wrist → fingers, +x out of the back of the hand, +z
+// toward the thumb): held through the palm. REST points it up over the shoulder (guard, and slung back while he
+// runs); STRIKE snaps the wrist so it chops forward-down along the jab. Picked by eye in the pane (§41).
+const GRIP = { pos: [0, 0.085, 0.02], rest: new THREE.Vector3(0.7, 0.15, 0.7).normalize(), strike: new THREE.Vector3(-0.35, 0.88, 0.3).normalize() };
+const _Y = new THREE.Vector3(0, 1, 0), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
 
 export function createPolice({ life, drive, rig, hud, game, audio, cattle, layout, world, onHit = () => {} }) {
   const POST = { x: 3.3, z: layout.zMax - 6, yaw: Math.PI };
@@ -29,10 +35,16 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
   const cop = { V: rider.V, idx: rider.idx, pos: new THREE.Vector3(), yaw: 0, scale: 1, phase: 0, hp: 8, state: 'off', t: 0, ph: 0, strikes: 0, stag: null, down: false, hidden: false, busy: false, police: true };
   let onFoot = false, playerDown = 0;
   // the lathi: a 0.8 m cane in his right hand, swung from over the shoulder down through the blow
-  const baton = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.8, 6).translate(0, 0.4, 0),
+  // §41: it hangs off a "hand" node that copies the right-hand bone of his instanced body every frame (crowd.js
+  // socket()), so it moves with the baked punch / run clips exactly. The cane runs along the fist's grip axis,
+  // 0.12 m of butt below the fist and 0.68 m above it.
+  const hand = new THREE.Object3D(); hand.matrixAutoUpdate = false; hand.visible = false;
+  const baton = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.019, 0.8, 6).translate(0, 0.28, 0),
     new THREE.MeshStandardMaterial({ color: '#4a3220', roughness: 0.6 }));
-  baton.castShadow = true; baton.visible = false;
-  if (world) world.add(baton);
+  baton.castShadow = true;
+  baton.position.set(...GRIP.pos); baton.quaternion.setFromUnitVectors(_Y, GRIP.rest);
+  hand.add(baton);
+  if (world) world.add(hand);
 
   function setHeat(h) { heat = THREE.MathUtils.clamp(h, 0, 3); hud.setHeat(heat, mode === 'chase' || mode === 'arrest'); }
   function addHeat(n, why = '') {
@@ -89,10 +101,10 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     const sx = Math.cos(v.yaw), sz = -Math.sin(v.yaw);           // his right side of the bike
     cop.pos.set(v.x - sx * 0.7, 0, v.z - sz * 0.7);
     cop.yaw = v.yaw; cop.state = 'off'; cop.t = 0; cop.ph = 0; cop.strikes = 0; cop.stag = null; cop.down = false; cop.hp = 8;
-    baton.visible = true;
+    hand.visible = true;
   }
   function mount() {
-    onFoot = false; v.riders = [rider]; baton.visible = false; cop.down = false; cop.stag = null;
+    onFoot = false; v.riders = [rider]; hand.visible = false; cop.down = false; cop.stag = null;
   }
   function release() {                                              // the player gets back up / is let go
     if (playerDown > 0) { playerDown = 0; }
@@ -124,7 +136,7 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     addHeat(0.5);
     const d = Math.hypot(cop.pos.x - ax, cop.pos.z - az) || 1;
     if (cop.hp <= 0) {
-      cop.down = true; cop.state = 'down'; cop.t = 0; baton.visible = false;
+      cop.down = true; cop.state = 'down'; cop.t = 0; hand.visible = false;
       cop.fall = { ux: (cop.pos.x - ax) / d, uz: (cop.pos.z - az) / d, x0: cop.pos.x, z0: cop.pos.z };
       addHeat(1); hud.toast('경찰을 쓰러뜨렸습니다 — 수배 상승!', 2);
       return 'down';
@@ -135,18 +147,14 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
 
   function drawCop(clip, phase, tilt = 0) {
     cop.V.set(cop.idx, cop.pos, cop.yaw, 1, clip, phase, tilt);
-    // baton in the right hand: raised over the shoulder between blows, whipping down-forward on each hit phase
-    // k: 0 between blows → 1 on each hit phase (a narrow bump, phase distance wrapped to [-0.5, 0.5))
-    const k = clip === 'punch' ? Math.max(...HIT_PH.map((h) => Math.exp(-((((((cop.ph % 1) - h + 1.5) % 1) - 0.5) ** 2) / (2 * 0.07 ** 2))))) : 0;
-    const fx = Math.sin(cop.yaw), fz = Math.cos(cop.yaw), rx = -Math.cos(cop.yaw), rz = Math.sin(cop.yaw);   // forward / his right
-    // rotation about his right axis: + tips the cane backwards. Raised behind the shoulder (+0.6) → chopping
-    // forward-down (−1.7) on the blow; carried hanging (2.7) while he walks or runs
-    const swing = clip === 'punch' ? 0.6 - 2.3 * k : 2.7;
-    const hy = clip === 'punch' ? 1.3 - 0.15 * k : 0.92;
-    _ax.set(rx, 0, rz);
-    baton.position.set(cop.pos.x + rx * 0.26 + fx * (0.1 + 0.3 * k), hy, cop.pos.z + rz * 0.26 + fz * (0.1 + 0.3 * k));
-    baton.quaternion.setFromAxisAngle(_ax, swing);
-    baton.visible = onFoot && !cop.down && tilt < 0.2;
+    // the cane goes wherever his right hand is in this exact frame (also when he staggers)
+    const ok = cop.V.socket(cop.idx, 'hand_r', hand.matrix);
+    // wrist snap: k rises to 1 on the blow (a narrow bump around the hit phase; phase distance wrapped to ±0.5)
+    const k = clip === 'punch' ? Math.exp(-(((((phase % 1) - HIT_PH[0] + 1.5) % 1) - 0.5) ** 2) / (2 * 0.06 ** 2)) : 0;
+    _qa.setFromUnitVectors(_Y, GRIP.rest); _qb.setFromUnitVectors(_Y, GRIP.strike);
+    baton.quaternion.slerpQuaternions(_qa, _qb, k);
+    if (ok) hand.matrixWorldNeedsUpdate = true;
+    hand.visible = !!ok && onFoot && !cop.down;
   }
 
   function footUpdate(dt) {
@@ -201,7 +209,7 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       drawCop(run ? 'run' : 'walk', cop.phase);
       return;
     }
-    const prev = cop.ph % 1; cop.ph += dt * 1.25;                   // the fight loop a little faster: lathi blows
+    const prev = cop.ph % 1; cop.ph += dt * 1.6;                    // one lathi blow every 0.62 s
     const now = cop.ph % 1;
     for (const h of HIT_PH) if (prev < now ? prev < h && h <= now : h > prev || h <= now) blow(d, dx, dz);
     drawCop(cop.V.clips.punch ? 'punch' : 'idle', cop.ph);
@@ -283,6 +291,6 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       if (mode === 'chase' || mode === 'arrest') mode = 'return';
       catchT = 0; hud.setHeat(0, false);
     },
-    get heat() { return heat; }, get mode() { return mode; }, get onFoot() { return onFoot; }, cop,
+    get heat() { return heat; }, get mode() { return mode; }, get onFoot() { return onFoot; }, cop, grip: baton,
   };
 }
