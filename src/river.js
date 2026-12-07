@@ -32,6 +32,9 @@ float rvGround(vec2 p) {
 function waterMaterial(uTime) {
   // transparent (METHODS §31): alpha comes from how much murky water the view ray crosses before the bed
   const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.27, metalness: 0, side: THREE.DoubleSide, transparent: true });
+  // one pass for both sides: three's default two-pass (back, then front) for transparent double-sided materials
+  // left the underside invisible from below (METHODS §31.2)
+  m.forceSinglePass = true;
   m.userData.patchKey = 'river-water';   // patchHaze builds the program cache key from this (else the program is shared)
   m.envMapIntensity = 0.28;
   m.userData.extraPatch = (shader) => {
@@ -102,6 +105,29 @@ vec3 rvIrid(float t) { return 0.5 + 0.5 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + 
 }`)
       .replace('#include <opaque_fragment>', `outgoingLight = min(outgoingLight, vec3(1.35));   // sun glitter: sparkle, but no blown-out white column under bloom
 #include <opaque_fragment>`)
+      // seen from below (METHODS §31.2). Runs after the haze (fog_fragment, already tone-mapped sRGB):
+      // Snell's window overhead (sky through a ~97° cone, broken into a bright network by the ripples, a
+      // bright rim at its edge), total internal reflection of the dark murk outside it, scum blocking the light,
+      // and only part of the underwater haze on top so the window still glows through the murk.
+      .replace('#include <fog_fragment>', `#include <fog_fragment>
+#ifdef USE_FOG
+if (!gl_FrontFacing) {
+  vec2 p = vRP.xz;
+  float up = dot(normalize(-vViewPosition), normalize(vTy));
+  float w0 = rvWave(p), wx = rvWave(p + vec2(0.15, 0.0)), wz = rvWave(p + vec2(0.0, 0.15));
+  vec2 slope = vec2(wx - w0, wz - w0) / 0.15;
+  float edge = 0.66 + (w0 - 0.5) * 0.08;
+  float win = smoothstep(edge - 0.025, edge + 0.05, up);
+  float net = pow(1.0 - abs(rvN(p * 1.7 + slope * 0.7 - vec2(uTime * 0.25, 0.0)) - rvN(p * 2.4 - slope * 0.6 + vec2(0.0, uTime * 0.2) + 4.0)), 6.0);
+  vec3 sky = vec3(0.93, 0.86, 0.56) * (0.62 + 0.42 * smoothstep(0.66, 1.0, up)) * (0.8 + 0.45 * net);
+  vec3 tir = vec3(0.075, 0.08, 0.035) * (0.75 + 0.7 * net);
+  float rim = exp(-abs(up - edge) * 45.0);
+  vec3 col = mix(tir, sky, win) + vec3(0.55, 0.5, 0.28) * rim * 0.45;
+  col *= 1.0 - max(rvFoam * 0.8, rvOil * 0.25);
+  gl_FragColor.rgb = mix(col, hz.rgb, hz.a * 0.5);
+  gl_FragColor.a = 1.0;
+}
+#endif`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 roughnessFactor = mix(roughnessFactor, 0.85, rvFoam);
 roughnessFactor = mix(roughnessFactor, 0.14, rvOil);       // oil film is glassy`)

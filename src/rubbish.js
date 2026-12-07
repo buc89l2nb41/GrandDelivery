@@ -6,6 +6,7 @@
 //     half sunk in the water (the opaque water hides the submerged part), mostly placed *on* the mat clumps
 //     and drifting at exactly the mat's scroll speed so they stay on them; a sparse scatter rides mid-river.
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RIVER, riverFlowAt as flowAt, groundAt } from './world.js';
 
 const Rv = RIVER;
@@ -242,9 +243,12 @@ export function createTrashMats(parent, setupMaterial) {
   for (const S of STRIPS) {
     const m1 = map.clone(), n1 = normalMap.clone();
     for (const t of [m1, n1]) { t.needsUpdate = true; t.repeat.set(900 / S.rep, 1); }
-    const m = new THREE.MeshStandardMaterial({ map: m1, normalMap: n1, normalScale: new THREE.Vector2(1, 1), color: '#f2eee6', roughness: 0.42,
+    const m = new THREE.MeshStandardMaterial({ map: m1, normalMap: n1, normalScale: new THREE.Vector2(1, 1), color: '#f2eee6', roughness: 0.42, side: THREE.DoubleSide,
       transparent: true, depthWrite: false, alphaTest: 0.02 });
     m.userData.patchKey = 'river-mat-' + (S.dir < 0 ? 'n' : 's');
+    m.forceSinglePass = true;   // two-pass double-sided transparency drops the underside (see river.js water)
+    // coplanar with the water and pulled forward in depth, so it wins against the surface from above *and* below
+    m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2;
     // the ghats are where people bathe and wash: the carpet thins out there (swept aside), so the submerged
     // steps and the shelf show through the water (METHODS §31)
     const zc = S.z0 + S.dir * S.w / 2, [g0, g1] = S.dir < 0 ? Rv.ghat : Rv.farGhat;
@@ -257,6 +261,7 @@ export function createTrashMats(parent, setupMaterial) {
   float wob = sin(vMP.y * 1.7 + vMP.x * 0.3) * 0.8 + sin(vMP.y * 4.1) * 0.35;
   float clear = smoothstep(${(g0 - 1).toFixed(1)}, ${(g0 + 3).toFixed(1)}, vMP.x + wob) * (1.0 - smoothstep(${(g1 - 3).toFixed(1)}, ${(g1 + 1).toFixed(1)}, vMP.x - wob));
   diffuseColor.a *= 1.0 - clear * 0.85;
+  if (!gl_FrontFacing) diffuseColor.rgb *= 0.12;   // from under the water: a dark silhouette against the light
 }`);
     };
     setupMaterial(m);
@@ -264,7 +269,7 @@ export function createTrashMats(parent, setupMaterial) {
     const uv = geo.attributes.uv, pos = geo.attributes.position;
     for (let i = 0; i < uv.count; i++) uv.setY(i, S.dir < 0 ? (pos.getZ(i) > 0 ? 0 : 1) : (pos.getZ(i) < 0 ? 0 : 1));
     const mesh = new THREE.Mesh(geo, m);
-    mesh.position.set(0, Rv.water + 0.012, S.z0 + S.dir * S.w / 2);
+    mesh.position.set(0, Rv.water, S.z0 + S.dir * S.w / 2);
     mesh.receiveShadow = true; mesh.renderOrder = 1;
     parent.add(mesh);
     strips.push({ textures: [m1, n1], S });
@@ -282,8 +287,10 @@ function jitterGeo(g, amp, freq, seed, flat = 1) {
     v.multiplyScalar(1 + n * amp);
     p.setXYZ(i, v.x, v.y * flat, v.z);
   }
-  g.computeVertexNormals();
-  return g;
+  // weld the seams so the normals are smooth: faceted crumpled bags read as rocks, especially from below
+  const m = mergeVertices(g.index ? g : (g.deleteAttribute('uv'), g.deleteAttribute('normal'), g), 1e-4);
+  m.computeVertexNormals();
+  return m;
 }
 const GEO = {
   bag: () => jitterGeo(new THREE.IcosahedronGeometry(0.2, 3), 0.28, 11, 1.7, 0.22),
@@ -340,6 +347,13 @@ export function createRubbish(parent, setupMaterial) {
   for (const K of KINDS) {
     const list = items.filter((it) => it.K === K);
     const mat = new THREE.MeshStandardMaterial({ ...K.mat });
+    // undersides face the dark water, not the sky: darken down-facing normals so from below the pieces read as
+    // backlit silhouettes against the bright surface (METHODS §31.2); from above you never see them
+    mat.userData.patchKey = 'rubbish-' + K.name;
+    mat.userData.extraPatch = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+diffuseColor.rgb *= mix(0.22, 1.0, smoothstep(-0.55, 0.35, dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz))));`);
+    };
     setupMaterial(mat);
     const mesh = new THREE.InstancedMesh(GEO[K.geo](), mat, list.length);
     mesh.name = `rubbish_${K.name}`; mesh.frustumCulled = false; mesh.receiveShadow = true;
