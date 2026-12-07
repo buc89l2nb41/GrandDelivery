@@ -291,6 +291,12 @@ const drive = createDriving({
     if (type === 'crash' && e.speed > 6) { game.health -= Math.round(e.speed * 1.5); game.sinceHit = 0; }
     if (type === 'horn') audio.horn(e.on, e.kind);
     if (type === 'mount') audio.sfx('moo');
+    // into the river (§68): a splash on entry, spray while wading, bubbles from a sinking vehicle
+    if (type === 'splash') { audio.sfx('splash'); river.splash.burst(e.x, e.z, e.k); river.ripples.spawn(e.x, e.z, 1.2 + e.k, 2.0); shake = Math.max(shake, 0.06 * e.k); }
+    if (type === 'wake') { river.splash.burst(e.x, e.z, 0.15); river.ripples.spawn(e.x, e.z, 0.8, 1.4); }
+    if (type === 'bubble') river.splash.bubble(e.x + (Math.random() - 0.5) * 0.8, e.y, e.z + (Math.random() - 0.5) * 0.8);
+    if (type === 'land') { audio.sfx('land'); shake = Math.max(shake, Math.min(0.2, e.speed * 0.02)); }
+    if (type === 'drown') { audio.sfx('fail'); river.ripples.spawn(e.vehicle.x, e.vehicle.z, 1.6, 2.4); }
     if (type === 'steal') audio.sfx(e.hadRiders ? 'fail' : 'buy');
     if (type === 'jack') { audio.sfx('punchHeavy'); shake = Math.max(shake, 0.1); }   // the driver yanked out (§60)
     // heat (METHODS §25.7): taking a vehicle from its riders is reported; ramming at speed adds a little

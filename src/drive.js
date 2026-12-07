@@ -9,6 +9,7 @@
 // F again (below 3 m/s) parks it where it stands; it stays stealable and keeps blocking traffic.
 import * as THREE from 'three';
 import { capsule, capsuleHit } from './collide.js';
+import { groundAt, RIVER } from './world.js';
 
 const SPEC = {
   auto: { label: '오토릭샤', max: 11, rev: 3, accel: 3.4, brake: 8, steer: 0.55, wheelbase: 1.9, seat: [0, 0.22, 0.55] },
@@ -31,6 +32,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     let best = null, bd = 1e9;
     for (const o of life.vehicles) {
       if (o.driven && !(o.police && o.stealable)) continue;   // the constable's bike when he lets it be (§62)
+      if (o.drowned) continue;                                  // on the riverbed (§68)
       const d = Math.hypot(o.x - p.x, o.z - p.z);
       const reach = o.kind === 'auto' ? 2.4 : 2.0;
       if (d < reach && d < bd) { bd = d; best = o; }
@@ -177,10 +179,11 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     const o = v;
     o.driven = false; o.parked = true; o.fwd = 0;
     last = o;
-    life.abandon(o);          // its owners may come back for it (METHODS §25.5)
-    // step off on the left side of the vehicle (the kerb side in left-hand traffic)
+    if (!o.drowned) life.abandon(o);          // its owners may come back for it (METHODS §25.5)
+    // step off on the left side of the vehicle (the kerb side in left-hand traffic); in the river (§68) at the
+    // height you were sitting, so river.js lets you drop into the water and swim
     const side = new THREE.Vector3(o.kind === 'auto' ? 1.1 : 0.8, 0, 0).applyAxisAngle(_up, o.yaw);
-    rig.player.position.set(o.x + side.x, 0, o.z + side.z);
+    rig.player.position.set(o.x + side.x, o.drowned ? Math.max(RIVER.water - 0.6, (o.y || 0) + 0.4) : (o.y || 0), o.z + side.z);
     rig.player.position.x = THREE.MathUtils.clamp(rig.player.position.x, -5.5, 10.8);
     rig.player.rotation.y = o.yaw;
     rig.drive = null;
@@ -190,6 +193,62 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     if (horn) { horn = false; onEvent('horn', { on: false }); }
     v = null;
     onEvent('exit', { vehicle: o });
+  }
+
+  // ---- into the river (§68). Vehicles used to stop dead on the ghat plaza (driveZMin). Now the street runs on
+  // down the steps: the vehicle keeps its own height v.y on groundAt (the same steps / riverbed the walker uses),
+  // falls under gravity where the ground drops away faster than it rolls (off a step edge at speed: a short jump),
+  // and climbs a step of up to 0.3 m. In the water the drag grows with depth; once the water is over the
+  // floorboards (DROWN: auto 0.6 m, bike 0.5 m) the engine dies, you are tipped out to swim (river.js takes over)
+  // and the vehicle sinks nose first to the bed, where it stays: not stealable, never reclaimed by its owners.
+  const DROWN = { auto: 0.6, bike: 0.5 };
+  const sinking = new Set();
+  function waterStep(dt) {
+    const g = groundAt(v.x, v.z);
+    v.y = v.y || 0; v.vy = v.vy || 0;
+    if (g > v.y + 0.3 && v.y > g - 3) {                // a step too high to climb: bounce off it like a kerb
+      v.x -= Math.sin(v.yaw) * v.fwd * dt * 1.5; v.z -= Math.cos(v.yaw) * v.fwd * dt * 1.5; v.fwd *= -0.2;
+    }
+    const g2 = groundAt(v.x, v.z), wasDry = v.y > RIVER.water - 0.05;
+    if (v.y > g2 + 0.02 || v.vy > 0) {                 // airborne: off the edge of a step
+      v.vy -= 9.8 * dt; v.y += v.vy * dt;
+      if (v.y <= g2) { if (v.vy < -3) onEvent('land', { speed: -v.vy }); v.y = g2; v.vy = 0; }
+    } else { v.y = g2; v.vy = 0; }
+    const depth = RIVER.water - v.y;
+    if (depth <= 0) return false;
+    if (wasDry && v.y <= RIVER.water - 0.05) {         // hit the water: a splash that grows with speed and drop
+      const k = Math.min(1.6, 0.4 + Math.abs(v.fwd) * 0.08 + Math.max(0, -v.vy) * 0.12);
+      v.fwd *= Math.abs(v.fwd) > 4 ? 0.45 : 0.8;
+      onEvent('splash', { x: v.x, z: v.z, k });
+    }
+    v.fwd *= Math.exp(-dt * depth * 2.2);              // wading: the deeper, the harder it pushes back
+    if (Math.abs(v.fwd) > 1.5 && Math.random() < dt * 6) onEvent('wake', { x: v.x, z: v.z });
+    if (depth < DROWN[v.kind]) return false;
+    // swamped
+    const o = v;
+    o.drowned = true; o.fwd = 0; o.sinkV = 0; o.sinkT = 0;
+    for (const r of [...o.riders]) if (r.walker) life.release(o, r.walker, o.x + 1, o.z);
+    exit(true);
+    o.stealable = false;
+    sinking.add(o); drowned.push(o);
+    hud.toast(o.kind === 'auto' ? '오토릭샤가 물에 잠겼어요 — 헤엄쳐 나가세요' : '오토바이가 물에 잠겼어요 — 헤엄쳐 나가세요', 2.6);
+    onEvent('drown', { vehicle: o });
+    return true;
+  }
+  /** swamped vehicles settle to the riverbed nose first, letting out bubbles for a while */
+  function sinkStep(dt) {
+    for (const o of sinking) {
+      if (!o.drowned) { sinking.delete(o); continue; }              // fished out (police.js) or a retry (missions.js)
+      o.sinkT += dt;
+      const bed = groundAt(o.x, o.z) - 0.15;
+      o.sinkV = Math.min(0.9, o.sinkV + dt * 0.6);
+      o.y = Math.max(bed, o.y - o.sinkV * dt);
+      o.x += RIVER.flow * 0.3 * Math.max(0, 1 - o.sinkT / 4) * dt;   // drifts a little with the current at first
+      o.pitchV = Math.min(0.28, (o.pitchV || 0) + dt * 0.12);        // nose down
+      o.lean = Math.sin(o.sinkT * 0.8) * 0.06 * Math.max(0, 1 - o.sinkT / 5);
+      if (o.sinkT < 6 && Math.random() < dt * (10 - o.sinkT * 1.5)) onEvent('bubble', { x: o.x, y: Math.min(RIVER.water - 0.1, o.y + 0.6), z: o.z });
+      if (o.y <= bed && o.sinkT > 6) sinking.delete(o);
+    }
   }
 
   // G = horn (held). People in front step aside from a wider circle while it sounds.
@@ -206,7 +265,21 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     }
   });
 
+  // a swimmer can't pass through a sunken vehicle whose roof is near the surface: pushed out sideways (§68)
+  const drowned = [];
+  function solidWrecks() {
+    if (v) return;
+    const p = rig.player.position;
+    for (const o of drowned) {
+      if (!o.drowned || p.y > (o.y || 0) + (o.kind === 'auto' ? 1.9 : 1.1)) continue;     // fished out / over the roof
+      const h = capsuleHit({ ax: p.x, az: p.z, bx: p.x, bz: p.z, r: 0.35 }, capsule(o.kind, o.x, o.z, o.yaw));
+      if (h) { p.x += h.nx * h.depth; p.z += h.nz * h.depth; }
+    }
+  }
+
   function update(dt) {
+    if (sinking.size) sinkStep(dt);
+    if (drowned.length) solidWrecks();
     if (jack) jackStep(dt);
     if (v && rig.mode !== 'third') exit(true);  // camera preset / free cam pulls the player out
     if (!v) return;
@@ -257,7 +330,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     // walls: the shop fronts / kiosks (x) and the street's ends (z)
     if (v.x < X_MIN) { v.x = X_MIN; resolve(1, 0); }
     if (v.x > X_MAX) { v.x = X_MAX; resolve(-1, 0); }
-    const zLo = layout.driveZMin ?? layout.zMin - 25, zHi = layout.zMax + 12;
+    const zLo = RIVER.south + 3, zHi = layout.zMax + 12;   // §68: on past the plaza, down the ghat, into the river
     if (v.z < zLo) { v.z = zLo; resolve(0, 1); }
     if (v.z > zHi) { v.z = zHi; resolve(0, -1); }
     // other vehicles and cows
@@ -284,11 +357,12 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
       v.fwd = vx * hx + vz * hz;                       // keep the part of the velocity along the heading
       if (impact > 3 && bumpCd <= 0) { bumpCd = 0.6; hud.hit(); onEvent('crash', { speed: impact }); }
     }
+    if (waterStep(dt)) return;       // swamped: you are out and swimming (§68)
     const reach = horn ? 4 : 2;      // the horn clears a longer stretch ahead
     life.setThreat(Math.abs(v.fwd) > 1 || horn ? { x: v.x + Math.sin(v.yaw) * reach, z: v.z + Math.cos(v.yaw) * reach, r: (horn ? 3.6 : 2.2) + Math.abs(v.fwd) * 0.15 } : null);
     // player rides in the seat (same offsets as the crowd riders in life.js), tilted with the lean
     seat.set(...S.seat).applyAxisAngle(_fw, lean).applyAxisAngle(_up, v.yaw);
-    rig.player.position.set(v.x + seat.x, seat.y, v.z + seat.z);
+    rig.player.position.set(v.x + seat.x, seat.y + (v.y || 0), v.z + seat.z);
     rig.player.rotation.set(0, v.yaw, lean);
   }
 

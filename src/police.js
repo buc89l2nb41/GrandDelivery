@@ -14,6 +14,8 @@
 //           lets it go. Not enough money: he keeps going. It is the only way to end an arrest short of dying or
 //           out-running him.
 import * as THREE from 'three';
+import { RIVER } from './world.js';
+const LAYOUT_PLAZA = RIVER.plaza - 1.5;   // where a drowned bike is put back (§68)
 import { capsule, capsuleHit } from './collide.js';
 
 const R_VEH = { auto: 1.15, bike: 0.8 };
@@ -213,6 +215,8 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       if (stolen()) {                                                // you are on it (§62): after you on foot, or waits
         if (heat > 0 && d < 30) { cop.state = 'run'; cop.t = 0; }
         else { cop.yaw = Math.atan2(dx, dz); drawCop('idle', 0.3); return; }
+      } else if (v.drowned) {                                        // on the riverbed (§68): waits for it to be fished out
+        cop.yaw = Math.atan2(dx, dz); drawCop('idle', 0.3); return;
       } else {
         const bx = v.x - Math.cos(v.yaw) * 0.7, bz = v.z + Math.sin(v.yaw) * 0.7;
         const ex = bx - cop.pos.x, ez = bz - cop.pos.z, e = Math.hypot(ex, ez);
@@ -281,6 +285,14 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     }
     // §62: what drive.js may do with his bike. Taken while he is off it; hauled off it only while it stands still
     // and nobody is being beaten (an arrest you have not wriggled out of)
+    // you rode it into the river (§68): it lies on the bed until you are 20 m off, then it has been hauled out onto
+    // the ghat plaza (the edge of the paving, same x) and he can walk to it again
+    if (v.drowned) {
+      if ((v.sinkT || 0) > 8 && Math.hypot(p.x - v.x, p.z - v.z) > 20) {
+        v.drowned = false; v.y = 0; v.vy = 0; v.pitchV = 0; v.lean = 0; v.z = LAYOUT_PLAZA; v.yaw = 0;
+        hud.toast('교통경찰이 강에서 오토바이를 건져냈어요', 2.2);
+      } else { v.stealable = false; if (onFoot) footUpdate(dt); hud.setHeat(heat, mode === 'chase' || mode === 'arrest'); return; }
+    }
     v.stolen = stolen();
     if (v.stolen) { v.parked = false; v.driven = true; }
     else if (v.parked) { v.parked = false; v.driven = true; v.fwd = 0; v.riders = []; }   // you got off: it is his again

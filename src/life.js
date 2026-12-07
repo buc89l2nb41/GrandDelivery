@@ -712,8 +712,8 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     const blockers = obstacles.concat(player ? [player] : [], vehicles.filter((o) => o.parked || o.driven));
     for (const v of vehicles) {
       let roll = 0;                                    // signed ground speed for the wheels
-      if (v.driven || v.parked) {                      // drive.js writes x, z, yaw, fwd
-        v.g.position.set(v.x, 0, v.z);
+      if (v.driven || v.parked) {                      // drive.js writes x, z, yaw, fwd (and y on the ghat / in the river, §68)
+        v.g.position.set(v.x, v.y || 0, v.z);
         v.g.rotation.y = v.yaw;
         roll = v.driven ? v.fwd : 0;
         if (v.ob) { v.ob.x = v.x; v.ob.z = v.z; }
@@ -793,6 +793,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       if (v.h) {
         v.spin = (v.spin + (roll * dt) / fleet.radius(v.kind)) % (Math.PI * 2); // rolling: angle = distance / r
         if (v.driven) fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.lean || 0, v.steerV || 0, v.pitchV || 0);
+        else if (v.drowned) fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.lean || 0, 0, v.pitchV || 0);   // on the riverbed, nose down
         else if (v.parked) fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin);
         else fleet.set(v.h, v.g.position, v.g.rotation.y, v.spin, v.leanV, v.steerV, v.pitchV);
       }
