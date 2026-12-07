@@ -179,6 +179,16 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
   }
 
   function drawCop(clip, phase, tilt = 0) {
+    // in the river (§77): his feet on the floor there (the ghat steps, the riverbed when wading), and out of his
+    // depth he swims — the walk / run becomes the swim stroke tipped forward, standing still is treading water
+    const W = life.wadeAt(cop.pos.x, cop.pos.z);
+    cop.pos.y = W.swim ? W.y + 0.04 * Math.sin(cop.t * 3) : W.y;
+    if (W.swim && !cop.down) {
+      if (W.swim && !cop.swam) life.hooks.splash(cop);
+      if (clip === 'walk' || clip === 'run') { clip = cop.V.clips.swim ? 'swim' : 'idle'; tilt = cop.V.clips.swim ? -1.0 : 0; phase = cop.t / (cop.V.clips.swim ? cop.V.clips.swim.duration : 1.3); }
+      else { clip = cop.V.clips.tread ? 'tread' : 'idle'; tilt = 0; phase = cop.t / (cop.V.clips.tread ? cop.V.clips.tread.duration : 2); }
+    }
+    cop.swam = W.swim;
     // his right fist stays closed round the lathi: the '<clip>_grip' copies baked for crowd_m2 (crowd.js, §42)
     cop.V.set(cop.idx, cop.pos, cop.yaw, 1, cop.V.clips[`${clip}_grip`] ? `${clip}_grip` : clip, phase, tilt);
     // the cane goes wherever his right hand is in this exact frame (also when he staggers)
@@ -259,7 +269,8 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
           if (v.fallen) { life.raise(v); cop.yaw = Math.atan2(v.x - cop.pos.x, v.z - cop.pos.z); drawCop('idle', 0.3); return; }
           mount(); return;
         }
-        const run = e > 8 && !!cop.V.clips.run, sp = run ? 4.4 : 1.5;   // far from it (you rode it off): runs
+        const Wb = life.wadeAt(cop.pos.x, cop.pos.z);
+        const run = e > 8 && !!cop.V.clips.run && Wb.k === 1 && !Wb.swim, sp = Wb.swim ? 1.0 : (run ? 4.4 : 1.5) * Wb.k;   // far from it (you rode it off): runs
         const st = Math.min(e, sp * dt);
         cop.pos.x += (ex / e) * st; cop.pos.z += (ez / e) * st; cop.yaw = Math.atan2(ex, ez);
         cop.phase += (dt * sp) / (run ? 2.38 : 1.35);
@@ -275,8 +286,14 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     }
     if (d > 30) { cop.state = 'back'; cop.t = 0; mode = 'chase'; return; }   // you got away on foot: back to the bike
     cop.yaw = Math.atan2(dx, dz);
+    // after you into the river (§77): swims at 1.0 m/s, wades at 55 %; no blows while either of you swims; after
+    // 20 s of swimming he has had enough and swims back to his bike
+    const W = life.wadeAt(cop.pos.x, cop.pos.z), youSwim = p.y < RIVER.water - 0.9;
+    cop.wetT = W.swim ? (cop.wetT || 0) + dt : 0;
+    if (cop.wetT > 20) { cop.wetT = 0; cop.state = 'back'; cop.t = 0; mode = 'chase'; hud.toast('교통경찰이 헤엄치다 지쳐 돌아갑니다', 2); return; }
+    if ((W.swim || youSwim) && !(d > 1.0 && (W.swim || d > 1.4))) { cop.ph = 0.08; drawCop('idle', 0.3); return; }
     if (d > 1.0) {
-      const run = !!cop.V.clips.run, sp = run ? 4.4 : 2.0, st = Math.min(sp * dt, d - 0.9);
+      const run = !!cop.V.clips.run && !W.swim && W.k === 1, sp = W.swim ? 1.0 : (run ? 4.4 : 2.0) * W.k, st = Math.min(sp * dt, d - 0.9);
       cop.pos.x += (dx / d) * st; cop.pos.z += (dz / d) * st;
       cop.phase += (dt * sp) / (run ? 2.38 : 1.35);
       cop.ph = 0.08;

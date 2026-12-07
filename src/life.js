@@ -429,19 +429,52 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     if (anim) w.V.set(w.idx, w.pos, w.yaw, w.scale, clip, ph);
     else w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', 0.1, tilt);
   }
+  /** in the river after you (§77): what the water is like where somebody chasing you stands. Over 1.35 m deep
+   *  they swim (head at the surface, 1.0 m/s — a little slower than you swim, so you can get away); over 0.35 m
+   *  they wade at 55 % of their pace; otherwise they are on dry ground (y = the floor there, the ghat steps too). */
+  function wadeAt(x, z) {
+    const g = ground(x, z), depth = GHAT.water - g;
+    if (depth > 1.35) return { swim: true, y: GHAT.water - 1.3, k: 1 };
+    return { swim: false, y: g, k: depth > 0.35 ? 0.55 : 1 };
+  }
   /** hitting back (METHODS §37): run at the player, square up within reach and throw the baked punch loop
-   *  (jabs land at phase 0.25 and 0.75 → hooks.attack). Gives up when the player gets in a vehicle or the
-   *  water, gets 14 m away, or after 30 s. */
+   *  (jabs land at phase 0.25 and 0.75 → hooks.attack). Gives up when the player gets in a vehicle, gets 14 m
+   *  away, or after 30 s. Into the river after you (§77): wades in and swims (wadeAt), treading water beside you
+   *  when close — no punches while either of you swims — and after 16 s of swimming gives up and makes for the
+   *  ghat steps (the fallen-in swim back, waterStep). */
   const HIT_PH = [0.25, 0.75];
   function fightStep(w, dt, player) {
     const F = w.fight;
     F.t += dt;
-    const quit = !player || player.y < -0.6 || F.t > 30 || Math.hypot(player.x - w.pos.x, player.z - w.pos.z) > 14;
-    if (quit) { w.fight = null; w.standing = false; w.clip = 'walk'; w.speed = w.speed > 0.5 ? w.speed : R(1.1, 1.4); return; }
+    const W = wadeAt(w.pos.x, w.pos.z);
+    if (W.swim) F.wetT = (F.wetT || 0) + dt;
+    const quit = !player || F.t > 30 || (F.wetT || 0) > 16 || Math.hypot(player.x - w.pos.x, player.z - w.pos.z) > 14;
+    if (quit) {
+      w.fight = null; w.standing = false; w.clip = 'walk'; w.speed = w.speed > 0.5 ? w.speed : R(1.1, 1.4);
+      if (GHAT.water - ground(w.pos.x, w.pos.z) > 0.05) w.wet = { t: 0, flounder: 0 };   // in the water: out by the steps
+      return;
+    }
+    if (W.swim && !F.swim) hooks.splash(w);            // in over their head
+    F.swim = W.swim;
     const dx = player.x - w.pos.x, dz = player.z - w.pos.z, d = Math.hypot(dx, dz) || 1e-3;
     w.yaw = Math.atan2(dx, dz);
+    w.pos.y = W.swim ? W.y + 0.04 * Math.sin(F.t * 3) : W.y;
+    const youSwim = player.y < GHAT.water - 0.9;
+    if (W.swim || youSwim) {                            // swimming: no punches, just keep up with you
+      if (d > 0.95 && (W.swim || d > 1.3)) {
+        const sp = W.swim ? 1.0 : 1.8 * W.k, step = Math.min(sp * dt, d - 0.8);
+        w.pos.x += (dx / d) * step; w.pos.z += (dz / d) * step;
+        if (W.swim) { w.phase += dt / (w.V.clips.swim ? w.V.clips.swim.duration : 1.3); w.V.set(w.idx, w.pos, w.yaw, w.scale, w.V.clips.swim ? 'swim' : 'idle', w.phase, w.V.clips.swim ? -1.0 : 0); }
+        else { w.phase += (dt * sp) / (1.35 * w.scale); w.V.set(w.idx, w.pos, w.yaw, w.scale, 'walk', w.phase); }
+      } else {
+        w.phase += dt / (w.V.clips.tread && W.swim ? w.V.clips.tread.duration : w.V.clips.idle.duration);
+        w.V.set(w.idx, w.pos, w.yaw, w.scale, W.swim && w.V.clips.tread ? 'tread' : 'idle', w.phase);
+      }
+      F.ph = 0.05;
+      return;
+    }
     if (d > 0.95) {                                     // close in: run when far, step in when near
-      const run = !!w.V.clips.run && d > 2.5, sp = run ? 3.4 : 1.8;
+      const run = !!w.V.clips.run && d > 2.5 && W.k === 1, sp = (run ? 3.4 : 1.8) * W.k;
       const step = Math.min(sp * dt, d - 0.8);
       w.pos.x += (dx / d) * step; w.pos.z += (dz / d) * step;
       w.phase += (dt * sp) / ((run ? 2.38 : 1.35) * w.scale);
@@ -744,6 +777,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         if (g < GHAT.water - 0.35) { fallIn(w); waterStep(w, dt); continue; }
         w.pos.y = g;
       }
+      if (w.wet) { waterStep(w, dt); continue; }       // a street walker who swam after you and gave up (§77)
       if (w.down) { downStep(w, dt); continue; }       // punched (§36)
       if (w.stag) { stagStep(w, dt); continue; }       // rocked by a punch (§40)
       if (w.fight) { fightStep(w, dt, player); continue; }   // hitting back (§37)
@@ -779,6 +813,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       if (!w.standing) {
         const x0 = w.pos.x;
         w.pos.z = wrap(w.pos.z + w.dir * w.speed * dt);
+        w.pos.y = 0;                                   // back on the street after a chase down the ghat (§77)
         // cows (§53): a cow standing in the footpath lane used to be walked straight through. Step sideways round
         // one that is 0–2.2 m ahead and within 1 m of the line, hard push-out under 0.75 m, and drift back to the
         // lane line (w.laneX, remembered on the first sidestep) once past.
@@ -901,7 +936,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     if (fleet) fleet.flush();
     for (const V of Object.values(crowd)) V.flush();
   }
-  return { update, vehicles, walkers, crowd, crowdMaterial: mat, set ground(f) { ground = f; }, set cows(c) { cows = c; }, steal, alarm, knock, hurt, scare, hooks, borrowPassenger, board, release, setThreat, abandon, raise, addPolice,
+  return { update, vehicles, walkers, crowd, crowdMaterial: mat, set ground(f) { ground = f; }, set cows(c) { cows = c; }, steal, alarm, knock, hurt, scare, hooks, borrowPassenger, board, release, setThreat, abandon, raise, wadeAt, addPolice,
     set onEvent(f) { onEvent = f; } };
 }
 
