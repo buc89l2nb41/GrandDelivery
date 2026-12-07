@@ -109,6 +109,23 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
   function mount() {
     onFoot = false; v.riders = [rider]; hand.visible = false; cop.down = false; cop.stag = null;
   }
+  // ---- his bike stolen (§62). drive.js may take it while he is off it (on foot), or haul him off it while it is
+  // standing still (the carjack, §60; life.steal calls v.onSteal). Hauled off, he is thrown down along the pull
+  // and gets up 3 s later; either way the heat goes up and he comes after you on foot (no bike to chase with).
+  // Out of reach (> 30 m) he waits and the heat drains; once you leave the bike he walks (runs, if far) back to
+  // it, gets on and rides back to his post.
+  const stolen = () => drive.vehicle === v;
+  v.onSteal = (pull) => {
+    if (!onFoot) dismount();
+    if (pull) {
+      cop.pos.set(pull.x, 0, pull.z);
+      cop.down = true; cop.state = 'down'; cop.t = 0; cop.getup = 3; hand.visible = false;
+      cop.fall = { ux: pull.ux, uz: pull.uz, x0: pull.x, z0: pull.z, slide: 1.3 };
+    }
+    if (playerDown > 0) { playerDown = 0; release(); }
+    if (mode === 'arrest') mode = 'chase';
+    addHeat(pull ? 1.5 : 1, '경찰 오토바이를 훔쳤어요');
+  };
   function release() {                                              // the player gets back up / is let go
     if (playerDown > 0) { playerDown = 0; }
     rig.downTilt = 0; rig.locked = false; rig.downInfo = null;
@@ -159,12 +176,23 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     const p = rig.player.position;
     cop.t += dt;
     const dx = p.x - cop.pos.x, dz = p.z - cop.pos.z, d = Math.hypot(dx, dz) || 1e-3;
-    if (cop.state === 'down') {                                      // floored by the player: lies 6 s
-      const u = Math.min(1, cop.t / 0.5), F = cop.fall;
-      cop.pos.x = F.x0 + F.ux * 0.6 * (1 - (1 - u) ** 2); cop.pos.z = F.z0 + F.uz * 0.6 * (1 - (1 - u) ** 2);
-      const up = cop.t > 6 ? Math.min(1, (cop.t - 6) / 0.8) : 0;
-      drawCop('idle', 0.1, 1.45 * u * u * (1 - up));
-      if (up >= 1) { cop.down = false; cop.hp = 8; cop.state = mode === 'arrest' ? 'run' : 'back'; cop.t = 0; hud.toast('교통경찰이 다시 일어납니다', 1.6); }
+    if (cop.state === 'down') {                                      // floored: lies 6 s (3 s hauled off his bike, §62)
+      const F = cop.fall, LIE = cop.getup ?? 6, FALL = 0.8, UP = 1.6, u = Math.min(1, cop.t / (cop.V.clips.fall ? FALL : 0.5));
+      const sl = (F.slide ?? 0.6) * (1 - (1 - u) ** 2);
+      cop.pos.x = F.x0 + F.ux * sl; cop.pos.z = F.z0 + F.uz * sl;
+      if (cop.V.clips.fall) {                                        // the baked knock-down clips (§57)
+        cop.yaw = Math.atan2(-F.ux, -F.uz);                          // facing back along the blow: falls with it
+        if (cop.t < FALL) drawCop('fall', Math.min(0.999, u));
+        else if (cop.t < LIE) drawCop('lie', (cop.t - FALL) / 3);
+        else drawCop('getup', Math.min(0.999, (cop.t - LIE) / UP));
+      } else {
+        const up = cop.t > LIE ? Math.min(1, (cop.t - LIE) / 0.8) : 0;
+        drawCop('idle', 0.1, 1.45 * u * u * (1 - up));
+      }
+      if (cop.t >= LIE + (cop.V.clips.fall ? UP : 0.8)) {
+        cop.down = false; cop.hp = 8; cop.getup = null; cop.state = mode === 'arrest' || stolen() ? 'run' : 'back'; cop.t = 0;
+        hud.toast('교통경찰이 다시 일어납니다', 1.6);
+      }
       return;
     }
     if (cop.stag) {                                                  // rocked by a punch
@@ -182,14 +210,20 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       return;
     }
     if (cop.state === 'back') {                                      // walks back to his bike and gets on
-      const bx = v.x - Math.cos(v.yaw) * 0.7, bz = v.z + Math.sin(v.yaw) * 0.7;
-      const ex = bx - cop.pos.x, ez = bz - cop.pos.z, e = Math.hypot(ex, ez);
-      if (e < 0.25) { mount(); return; }
-      const st = Math.min(e, 1.5 * dt);
-      cop.pos.x += (ex / e) * st; cop.pos.z += (ez / e) * st; cop.yaw = Math.atan2(ex, ez);
-      cop.phase += (dt * 1.5) / 1.35;
-      drawCop('walk', cop.phase);
-      return;
+      if (stolen()) {                                                // you are on it (§62): after you on foot, or waits
+        if (heat > 0 && d < 30) { cop.state = 'run'; cop.t = 0; }
+        else { cop.yaw = Math.atan2(dx, dz); drawCop('idle', 0.3); return; }
+      } else {
+        const bx = v.x - Math.cos(v.yaw) * 0.7, bz = v.z + Math.sin(v.yaw) * 0.7;
+        const ex = bx - cop.pos.x, ez = bz - cop.pos.z, e = Math.hypot(ex, ez);
+        if (e < 0.25) { mount(); return; }
+        const run = e > 8 && !!cop.V.clips.run, sp = run ? 4.4 : 1.5;   // far from it (you rode it off): runs
+        const st = Math.min(e, sp * dt);
+        cop.pos.x += (ex / e) * st; cop.pos.z += (ez / e) * st; cop.yaw = Math.atan2(ex, ez);
+        cop.phase += (dt * sp) / (run ? 2.38 : 1.35);
+        drawCop(run ? 'run' : 'walk', cop.phase);
+        return;
+      }
     }
     // run at the player / beat
     if (playerDown > 0) {                                            // you are on the ground: he stands over you
@@ -213,6 +247,12 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     drawCop(cop.V.clips.punch ? 'punch' : 'idle', cop.ph);
   }
   function blow(d, dx, dz) {
+    // on his own stolen bike and nearly stopped (§62): he drags you off it, and the beating starts over
+    if (drive.active && drive.vehicle === v && drive.speed < 2 && d < 1.6) {
+      drive.exit(true); mode = 'arrest'; cop.strikes = 0;
+      hud.toast('교통경찰이 오토바이에서 끌어내립니다!', 2); audio.sfx('punchHeavy');
+      return;
+    }
     if (drive.active || d > 1.35) { audio.sfx('swing'); return; }
     game.health -= 6 + Math.round(Math.random() * 2); game.sinceHit = 0;
     hud.hit(); audio.sfx('baton'); onHit('heavy');
@@ -239,10 +279,25 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
       rig.downInfo = { t: u, left: playerDown };     // drives the avatar's fall / lie / getup clips (main.js, §57)
       if (playerDown <= 0) release();
     }
+    // §62: what drive.js may do with his bike. Taken while he is off it; hauled off it only while it stands still
+    // and nobody is being beaten (an arrest you have not wriggled out of)
+    v.stolen = stolen();
+    if (v.stolen) { v.parked = false; v.driven = true; }
+    else if (v.parked) { v.parked = false; v.driven = true; v.fwd = 0; v.riders = []; }   // you got off: it is his again
+    v.stealable = !v.stolen && (onFoot || (Math.abs(v.fwd) < 1 && mode !== 'arrest'));
     if (onFoot) footUpdate(dt);
+    if (v.held || v.stolen) {                                        // being taken / ridden by you: drive.js moves it
+      if (mode === 'chase' && onFoot) {
+        const p2 = rig.player.position, dd = Math.hypot(p2.x - cop.pos.x, p2.z - cop.pos.z);
+        if (dd > 35) setHeat(heat - dt / 12);
+        if (heat <= 0) { done('따돌렸어요. 교통경찰이 오토바이를 찾으러 갑니다'); return; }
+      }
+      hud.setHeat(heat, mode === 'chase' || mode === 'arrest');
+      return;
+    }
     if (mode === 'chase') {
       if (rig.mode !== 'third') { setHeat(0); mode = 'return'; return; }
-      if (onFoot) { if (cop.state !== 'back') { cop.state = 'back'; } hud.setHeat(heat, true); return; }   // walking back to the bike first
+      if (onFoot) { if (cop.state !== 'back' && cop.state !== 'down') { cop.state = 'back'; } hud.setHeat(heat, true); return; }   // walking back to the bike first
       // far away he rides fast to reach you; heat only drains once he has had you in sight (< 25 m)
       const d = steerTo(p.x, p.z, chaseD > 30 ? 13 : 10, dt);
       chaseD = d;

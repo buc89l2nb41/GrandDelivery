@@ -375,11 +375,27 @@ def pose_jack(rig, p):
                arm={"l": (asw, afl, aout), "r": (asw - 6, afl + 6, aout + 6)})
     return D, -rig.U * drop
 
+# ---- riding a cow (METHODS §62): saddle (5.0 s loop). Astride a back ~0.5 m wide with no stirrups: thighs only
+# 30° forward and spread 26° round the barrel, shins hanging (knee 45°), hands forward on the hump, a slight forward
+# lean; breathing and a slow look around. The hips sit 0.3 m below standing height (the game puts them on the back).
+def pose_saddle(rig, t):
+    D = {}
+    br = math.sin(2 * math.pi * t / 2.5)
+    for s_ in ("l", "r"):
+        legs(rig, D, s_, 30, 50 + 3 * br, 12, out=18)
+        D["calf_" + s_] = rig.side(4, s_) @ rig.fwd(30 - 50 - 3 * br)     # shins hang close to the flanks
+        D["foot_" + s_] = D["ball_" + s_] = rig.side(2, s_) @ rig.fwd(12)
+    upper_body(rig, D, lean=10, head_nod=-6, arm={"l": (55, 30, 6), "r": (55, 30, 6)}, breathe=0.6 * br,
+               head_twist=14 * math.sin(2 * math.pi * t / 5))
+    D["pelvis"] = I
+    return D, -rig.U * 0.3
+
 ONCE = {"fall", "getup", "jack"}   # one-shots: keyed with p = f/n so the last frame is the end pose (§57)
 
 CLIPS = {
     "fall": (0.9, lambda r, p, t: pose_fall(r, p)),
     "jack": (1.2, lambda r, p, t: pose_jack(r, p)),
+    "saddle": (5.0, lambda r, p, t: pose_saddle(r, t)),
     "lie": (3.0, lambda r, p, t: pose_lie(r, p, t)),
     "getup": (2.0, lambda r, p, t: pose_getup(r, p)),
     "retch": (1.8, lambda r, p, t: pose_retch(r, p)),

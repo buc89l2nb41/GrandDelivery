@@ -13,8 +13,11 @@ import { capsule, capsuleHit } from './collide.js';
 const SPEC = {
   auto: { label: '오토릭샤', max: 11, rev: 3, accel: 3.4, brake: 8, steer: 0.55, wheelbase: 1.9, seat: [0, 0.22, 0.55] },
   bike: { label: '오토바이', max: 16, rev: 2, accel: 5.0, brake: 10, steer: 0.5, wheelbase: 1.3, seat: [0, 0.14, -0.05] },
+  // a cow (§62): walk 1.3 m/s (Shift: a trot, 2.6), turns on the spot, backs up slowly
+  cow: { label: '소', max: 2.6, walk: 1.3, rev: 0.5, turn: 1.5 },
 };
 const X_MIN = -5.2, X_MAX = 5.8;
+const COW_SEAT = -0.39;   // player root below the cow's spine0 bone so the saddle clip's hips sit on its back (§62)
 const _up = new THREE.Vector3(0, 1, 0), _fw = new THREE.Vector3(0, 0, 1);
 
 export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => {} }) {
@@ -27,7 +30,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     const p = rig.player.position;
     let best = null, bd = 1e9;
     for (const o of life.vehicles) {
-      if (o.driven) continue;
+      if (o.driven && !(o.police && o.stealable)) continue;   // the constable's bike when he lets it be (§62)
       const d = Math.hypot(o.x - p.x, o.z - p.z);
       const reach = o.kind === 'auto' ? 2.4 : 2.0;
       if (d < reach && d < bd) { bd = d; best = o; }
@@ -85,6 +88,74 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     if (rig.jackT >= 1) { endJack(); enter(o, J); }
   }
 
+  // ---- riding a cow (METHODS §62). F next to a cow (within 1.6 m; not lying down, not on a mission) when no
+  // vehicle is in reach: you climb onto its back. It is driven like a slow vehicle through the same `v` (so the
+  // chase camera, HUD, police and traffic all see "the player is riding something"): v = { cow, kind: 'cow', x, z,
+  // yaw, fwd }. W walks, Shift trots, S backs up, A/D turn it (on the spot too). The cow's root follows v; cattle
+  // plays its walk clip at the matching rate (cattle.ride). You sit on its back bone (spine0, so you rock with its
+  // stride) in the 'saddle' clip. F gets you off beside it; knocked over by traffic, it throws you off.
+  const nearestCow = () => {
+    if (!cattle) return null;
+    const p = rig.player.position;
+    let best = null, bd = 1.6;
+    for (const c of cattle.cows) {
+      if (c.down || c.goal || c.ridden) continue;
+      const d = Math.hypot(c.root.position.x - p.x, c.root.position.z - p.z);
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best;
+  };
+  function mountCow(c) {
+    const r = c.root;
+    v = { cow: c, kind: 'cow', x: r.position.x, z: r.position.z, yaw: r.rotation.y, fwd: 0, riders: [] };
+    c.ridden = true; c.target = null;
+    rig.drive = v; rig.sinceDrag = 99; steer = 0;
+    hud.toast('소에 올라탔습니다 — W 걷기 · Shift 빨리 · A/D 방향', 2.4);
+    onEvent('mount', { cow: c });
+  }
+  const _sp = new THREE.Vector3();
+  function cowUpdate(dt) {
+    const S = SPEC.cow, c = v.cow, a = rig.axis();
+    if (c.down) { exit(true); return; }                      // knocked over under you: thrown off
+    const want = a.f > 0 ? (a.fast ? S.max : S.walk) : a.f < 0 ? -S.rev : 0;
+    v.fwd += THREE.MathUtils.clamp(want - v.fwd, -2.5 * dt, 1.2 * dt);
+    v.yaw += -a.r * S.turn * (0.45 + 0.55 * Math.min(1, Math.abs(v.fwd) / S.walk)) * dt;
+    v.x += Math.sin(v.yaw) * v.fwd * dt; v.z += Math.cos(v.yaw) * v.fwd * dt;
+    const zLo = layout.driveZMin ?? layout.zMin - 25, zHi = layout.zMax + 12;
+    v.x = THREE.MathUtils.clamp(v.x, X_MIN, X_MAX); v.z = THREE.MathUtils.clamp(v.z, zLo, zHi);
+    // bodies: vehicles and the other cows push it back (capsules, as for vehicles) and stop it
+    const me = () => capsule('cow', v.x, v.z, v.yaw);
+    for (const o of life.vehicles) {
+      const h = capsuleHit(me(), capsule(o.kind, o.x, o.z, o.driven || o.parked ? o.yaw : o.g.rotation.y));
+      if (h) { v.x += h.nx * h.depth; v.z += h.nz * h.depth; v.fwd *= 0.5; }
+    }
+    for (const o of cattle.cows) {
+      if (o === c) continue;
+      const h = capsuleHit(me(), capsule('cow', o.root.position.x, o.root.position.z, o.root.rotation.y));
+      if (h) { v.x += h.nx * h.depth; v.z += h.nz * h.depth; v.fwd *= 0.5; }
+    }
+    c.root.position.set(v.x, 0, v.z); c.root.rotation.y = v.yaw;
+    if (c.ob) { c.ob.x = v.x; c.ob.z = v.z; }
+    cattle.ride(c, v.fwd);
+    life.setThreat(Math.abs(v.fwd) > 0.3 ? { x: v.x + Math.sin(v.yaw) * 1.6, z: v.z + Math.cos(v.yaw) * 1.6, r: 1.4 } : null);
+    // on its back: the spine bone after this frame's pose would be a frame late; last frame's is close enough
+    const b = c.spine || (c.spine = c.root.getObjectByName('spine0'));
+    if (b) c.root.parent.worldToLocal(b.getWorldPosition(_sp)); else _sp.set(v.x, 0.93, v.z);   // street-group coords
+    rig.player.position.set(_sp.x, _sp.y + COW_SEAT, _sp.z);
+    rig.player.rotation.set(0, v.yaw, 0);
+  }
+  function dismountCow(o) {
+    const c = o.cow;
+    if (c.down) c.ridden = false; else cattle.release(c);    // knocked over: leave its fall clip alone
+    const sx = Math.cos(o.yaw) * 0.95, sz = -Math.sin(o.yaw) * 0.95;    // off on its left side
+    rig.player.position.set(o.x + sx, 0, o.z + sz); rig.pushOut(rig.player.position);
+    rig.player.rotation.set(0, o.yaw, 0);
+    rig.drive = null; rig.camYaw = o.yaw + Math.PI;
+    life.setThreat(null);
+    v = null;
+    onEvent('exit', { vehicle: o });
+  }
+
   function enter(o, J = null) {
     const moving = J ? J.moving : !o.parked && (o.cur ?? o.speed) > 0.5;
     const hadRiders = J ? J.hadRiders : o.riders.length;
@@ -94,13 +165,14 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     rig.drive = o;
     rig.sinceDrag = 99;
     life.alarm(o.x, o.z, 14);
-    const what = SPEC[o.kind].label;
+    const what = o.police ? '경찰 오토바이' : SPEC[o.kind].label;
     hud.toast(hadRiders ? `${what} 탈취! 사람들이 쳐다봅니다` : `${what}에 올라탔습니다`, 2.2);
     onEvent('steal', { vehicle: o, moving, hadRiders });
   }
 
   function exit(force = false) {
     if (!v) return;
+    if (v.kind === 'cow') { dismountCow(v); return; }
     if (!force && Math.abs(v.fwd) > 3) { hud.toast('속도를 줄여야 내릴 수 있어요', 1.4); return; }
     const o = v;
     o.driven = false; o.parked = true; o.fwd = 0;
@@ -121,19 +193,24 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
   }
 
   // G = horn (held). People in front step aside from a wider circle while it sounds.
-  window.addEventListener('keydown', (e) => { if (e.code === 'KeyG' && v) { if (!horn) onEvent('horn', { on: true, kind: v.kind }); horn = true; } });
+  window.addEventListener('keydown', (e) => { if (e.code === 'KeyG' && v && v.kind !== 'cow') { if (!horn) onEvent('horn', { on: true, kind: v.kind }); horn = true; } });
   window.addEventListener('keyup', (e) => { if (e.code === 'KeyG' && horn) { horn = false; onEvent('horn', { on: false }); } });
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'KeyF' || e.repeat || rig.mode !== 'third') return;
     if (jack) return;
     if (v) exit();
-    else { const o = nearest(); if (o) (o.riders.length && !o.parked ? startJack(o) : enter(o)); }
+    else if (!rig.locked) {
+      const o = nearest();
+      if (o) (o.riders.length && (!o.parked || o.police) ? startJack(o) : enter(o));
+      else { const c = nearestCow(); if (c) mountCow(c); }
+    }
   });
 
   function update(dt) {
     if (jack) jackStep(dt);
     if (v && rig.mode !== 'third') exit(true);  // camera preset / free cam pulls the player out
     if (!v) return;
+    if (v.kind === 'cow') { cowUpdate(dt); return; }
     const S = SPEC[v.kind], a = rig.axis();
     throttle += ((a.f > 0 ? a.f : 0) - throttle) * Math.min(1, dt * 8);
     // longitudinal
@@ -231,10 +308,12 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     nearest: () => (v || jack || rig.mode !== 'third' ? null : nearest()),
     /** hint line for the HUD */
     hint() {
+      if (v && v.kind === 'cow') return 'W 걷기 · Shift 빨리 · S 뒤로 · A/D 방향 · F 내리기';
       if (v) return `W/S 가속·브레이크 · A/D 조향 · G 경적 · F 내리기 · ${Math.round(Math.abs(v.fwd) * 3.6)} km/h`;
       if (jack) return null;
       const o = rig.mode === 'third' ? nearest() : null;
-      return o ? `F: ${SPEC[o.kind].label} ${o.riders.length ? '훔쳐 타기' : '타기'}` : null;
+      if (o) return `F: ${o.police ? '경찰 오토바이' : SPEC[o.kind].label} ${o.riders.length ? '훔쳐 타기' : '타기'}`;
+      return rig.mode === 'third' && !rig.locked && nearestCow() ? 'F: 소 타기' : null;
     },
   };
 }

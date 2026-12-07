@@ -356,7 +356,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         const n = Math.hypot(ux, uz); ux /= n; uz /= n;
         knock(w, w.pos.x - ux, w.pos.z - uz, { ux, uz, slide: THREE.MathUtils.clamp(Math.abs(sp) * 0.25, 1, 3), car: true });
         scare(w.pos.x, w.pos.z, 9, w);
-        if (v.driven && !v.police) v.fwd *= 0.85; else v.cur *= 0.6;     // a jolt
+        if (v.driven && (!v.police || v.stolen)) v.fwd *= 0.85; else v.cur *= 0.6;     // a jolt
         onEvent('runover', v, w, Math.abs(sp));
       }
     }
@@ -468,6 +468,9 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
   }
   /** player takes vehicle v: riders are pushed off, AI stops (drive.js moves it from now on) */
   function steal(v, opt = {}) {
+    // the traffic constable's bike (§62): police.js owns him and his body, so it takes him off (thrown down when
+    // hauled off, opt.pull) and just hands the bike over
+    if (v.police) { if (v.onSteal) v.onSteal(opt.pull || null); v.riders = []; v.driven = true; v.parked = false; v.fwd = 0; return; }
     // owners walking back to reclaim it stop where they are
     if (v.owners) for (const w of v.owners) if (w.goal === v) { w.goal = null; w.standing = true; w.pause = R(1.5, 3); w.face = Math.atan2(v.x - w.pos.x, v.z - w.pos.z); w.resume = true; }
     v.reclaimT = null;

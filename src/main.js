@@ -277,10 +277,11 @@ const drive = createDriving({
     if (type === 'crash') { audio.sfx('crash'); shake = Math.min(0.35, 0.05 + e.speed * 0.025); }
     if (type === 'crash' && e.speed > 6) { game.health -= Math.round(e.speed * 1.5); game.sinceHit = 0; }
     if (type === 'horn') audio.horn(e.on, e.kind);
+    if (type === 'mount') audio.sfx('moo');
     if (type === 'steal') audio.sfx(e.hadRiders ? 'fail' : 'buy');
     if (type === 'jack') { audio.sfx('punchHeavy'); shake = Math.max(shake, 0.1); }   // the driver yanked out (§60)
     // heat (METHODS §25.7): taking a vehicle from its riders is reported; ramming at speed adds a little
-    if (type === 'steal' && e.hadRiders) police.addHeat(1, '차를 빼앗긴 사람이 신고했어요');
+    if (type === 'steal' && e.hadRiders && !e.vehicle.police) police.addHeat(1, '차를 빼앗긴 사람이 신고했어요');
     if (type === 'crash' && e.speed > 6) police.addHeat(0.4);
     // knocked a cow over (§54): a thud and a bellow, people nearby scatter, and it gets reported
     if (type === 'cowhit') {
@@ -728,7 +729,10 @@ function frame() {
     shake = Math.max(0, shake - dt * 0.8);
   }
   if (avatar) {
-    if (drive.active) { avatar.play('ride', 0.2); avatar.actions.ride.timeScale = 1; avatar.mixer.update(dt); }
+    if (drive.active) {                                   // on a cow: the 'saddle' clip (§62)
+      const clip = drive.kind === 'cow' && avatar.actions.saddle ? 'saddle' : 'ride';
+      avatar.play(clip, 0.2); avatar.actions[clip].timeScale = 1; avatar.mixer.update(dt);
+    }
     else if (river.riding) { avatar.play('sit', 0.3); avatar.actions.sit.timeScale = 1; avatar.mixer.update(dt); }
     else if (rig.downInfo && rig.downTilt > 0 && avatar.actions.fall) downAnim(dt);
     else if (rig.jackT != null && avatar.actions.jack) {          // hauling a driver out (§60): scrubbed by drive.js

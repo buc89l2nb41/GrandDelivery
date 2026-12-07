@@ -100,6 +100,7 @@ export async function createCattle(world, spots, obstacles, setupMaterial) {
   function update(dt) {
     for (const c of cows) {
       if (c.down) { downStep(c, dt); c.mixer.update(dt); continue; }
+      if (c.ridden) { c.mixer.update(dt); continue; }   // the player rides it (drive.js, §62): moved from there
       if (c.goal) { steer(c, dt); c.mixer.update(dt); continue; }
       if (c.acts.walk.timeScale !== 1) { c.acts.walk.timeScale = 1; c.target = null; c.timer = 3; play(c, 'idle'); }
       c.timer -= dt;
@@ -138,5 +139,15 @@ export async function createCattle(world, spots, obstacles, setupMaterial) {
     c.root.rotation.y += d * 0.35;   // a partial turn towards the player
     play(c, 'idle', 0.4);
   }
-  return { cows, update, calm, knock };
+  /** ridden by the player (§62): walk clip at the riding speed (timeScale = speed / WALK_SPEED, so the hooves
+   *  keep pace, up to 4.5× for a trot), idle when standing; release() hands it back to its idle/graze loop */
+  function ride(c, speed) {
+    const sp = Math.abs(speed);
+    if (sp > 0.08) { play(c, 'walk', 0.25); c.acts.walk.timeScale = Math.min(4.5, Math.max(0.5, sp / WALK_SPEED)) * Math.sign(speed); }
+    else { play(c, 'idle', 0.35); c.acts.walk.timeScale = 1; }
+  }
+  function release(c) {
+    c.ridden = false; c.target = null; c.timer = 3 + Math.random() * 3; c.acts.walk.timeScale = 1; play(c, 'idle', 0.4);
+  }
+  return { cows, update, calm, knock, ride, release };
 }
