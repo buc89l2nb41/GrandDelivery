@@ -321,14 +321,18 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
    * people around scatter. onEvent('runover', v, w, speed) lets main.js add heat when you were driving.
    */
   const HALF = { auto: [0.75, 1.45], bike: [0.4, 1.0] };
+  // §61: only a vehicle coming at speed knocks anyone over. Below KNOCK_SPEED (4 m/s ≈ 14 km/h: creeping, braking,
+  // edging round an obstacle) it just shoulders a walker aside, out of its footprint; cows likewise (traffic's
+  // own push-out moves round them). Traffic cruises at 4.5–9 m/s, so a real hit still floors people.
+  const KNOCK_SPEED = 4;
   function runOver() {
     for (const v of vehicles) {
       const sp = v.driven ? v.fwd || 0 : v.parked ? 0 : v.cur ?? 0;
-      if (Math.abs(sp) < 1.5) continue;
+      if (Math.abs(sp) < 0.3) continue;
       const [hx, hz] = HALF[v.kind] || HALF.auto, yaw = v.g.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
       // traffic hitting a cow that stepped out in front (§54); the vehicle you drive does this in drive.js, with
       // the closing speed of the actual contact. Cow body ≈ ±0.45 × ±0.9 m around its root.
-      if (!v.driven && Math.abs(sp) > 2.5) for (const cw of cows) {
+      if (!v.driven && Math.abs(sp) > KNOCK_SPEED) for (const cw of cows) {
         if (cw.down) continue;
         const dx = cw.root.position.x - v.g.position.x, dz = cw.root.position.z - v.g.position.z;
         const lx = c * dx - s * dz, lz = s * dx + c * dz;
@@ -341,6 +345,11 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         const dx = w.pos.x - v.g.position.x, dz = w.pos.z - v.g.position.z;
         const lx = c * dx - s * dz, lz = s * dx + c * dz;              // into the vehicle frame (+z ahead)
         if (Math.abs(lx) > hx + 0.25 || Math.abs(lz) > hz + 0.25) continue;
+        if (Math.abs(sp) < KNOCK_SPEED) {               // a nudge: stepped aside to the side they are on
+          const sd = lx >= 0 ? 1 : -1, push = hx + 0.26 - Math.abs(lx);
+          w.pos.x += c * sd * push; w.pos.z -= s * sd * push;
+          continue;
+        }
         const fx = Math.sin(yaw) * Math.sign(sp), fz = Math.cos(yaw) * Math.sign(sp);
         const side = lx >= 0 ? 1 : -1, sx = c * side, sz = -s * side;   // vehicle's local ±x back to street space
         let ux = fx * 0.75 + sx * 0.65, uz = fz * 0.75 + sz * 0.65;

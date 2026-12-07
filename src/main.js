@@ -602,6 +602,11 @@ function updateGame(dt) {
   for (const v of life.vehicles) {
     if (drive.active || v.driven || v.parked || v.held) continue;   // in a vehicle: drive.js handles crashes; held: being carjacked (§60)
     const r = v.kind === 'auto' ? 1.35 : 1.0;
+    if (!carFall && Math.abs(v.x - p.x) < r * 0.8 && Math.abs(v.z - p.z) < r * 1.4 && Math.abs(v.cur ?? v.speed) < 4) {
+      // §61: a vehicle creeping (< 4 m/s, as life.js KNOCK_SPEED) only shoulders you aside, no fall, no damage
+      p.x = v.x + (p.x >= v.x ? 1 : -1) * r * 0.8; rig.pushOut(p);
+      continue;
+    }
     if (game.hitCd <= 0 && !carFall && Math.abs(v.x - p.x) < r * 0.8 && Math.abs(v.z - p.z) < r * 1.4) {
       game.health -= 22; game.hitCd = 1.2; game.sinceHit = 0;
       // thrown sideways off the vehicle's path and forward the way it was going

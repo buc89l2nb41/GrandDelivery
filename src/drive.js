@@ -198,9 +198,9 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
       const p = c.root.position, h = capsuleHit(me(), capsule('cow', p.x, p.z, c.root.rotation.y));
       if (!h) continue;
       v.x += h.nx * h.depth; v.z += h.nz * h.depth;
-      // hitting it faster than 2.5 m/s (towards it) knocks the cow over, thrown along the push (§54)
+      // hitting it faster than 4 m/s (towards it) knocks the cow over, thrown along the push (§54; was 2.5, §61)
       const closing = -(vx * h.nx + vz * h.nz);
-      if (closing > 2.5 && cattle.knock(c, -h.nx, -h.nz, closing)) onEvent('cowhit', { cow: c, speed: closing });
+      if (closing > 4 && cattle.knock(c, -h.nx, -h.nz, closing)) onEvent('cowhit', { cow: c, speed: closing });
       resolve(h.nx, h.nz);
     }
     if (impact > 0) {
