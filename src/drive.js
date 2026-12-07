@@ -139,7 +139,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     c.root.position.set(v.x, 0, v.z); c.root.rotation.y = v.yaw;
     if (c.ob) { c.ob.x = v.x; c.ob.z = v.z; }
     cattle.ride(c, v.fwd);
-    life.setThreat(Math.abs(v.fwd) > 0.3 ? { x: v.x + Math.sin(v.yaw) * 1.6, z: v.z + Math.cos(v.yaw) * 1.6, r: 1.4 } : null);
+    life.setThreat(threatOf(0.45, 0.3, false));   // a ridden cow: people step out of her way too (§70)
     // on its back: the spine bone after this frame's pose would be a frame late; last frame's is close enough
     const b = c.spine || (c.spine = c.root.getObjectByName('spine0'));
     if (b) c.root.parent.worldToLocal(b.getWorldPosition(_sp)); else _sp.set(v.x, 0.93, v.z);   // street-group coords
@@ -193,6 +193,16 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
     if (horn) { horn = false; onEvent('horn', { on: false }); }
     v = null;
     onEvent('exit', { vehicle: o });
+  }
+
+  /** what people in front react to (§70, life.js evade): where the vehicle is, which way it is going (reversing
+   *  flips the heading), how fast, its half width, and whether the horn is sounding. Null when it is creeping
+   *  along under `minSpeed` without the horn. */
+  function threatOf(half, minSpeed, hornOn) {
+    const sp = Math.abs(v.fwd);
+    if (sp < minSpeed && !hornOn) return null;
+    const sg = v.fwd < 0 ? -1 : 1;
+    return { x: v.x, z: v.z, hx: Math.sin(v.yaw) * sg, hz: Math.cos(v.yaw) * sg, speed: sp, half, horn: hornOn };
   }
 
   // ---- into the river (§68). Vehicles used to stop dead on the ghat plaza (driveZMin). Now the street runs on
@@ -358,8 +368,7 @@ export function createDriving({ rig, life, cattle, hud, layout, onEvent = () => 
       if (impact > 3 && bumpCd <= 0) { bumpCd = 0.6; hud.hit(); onEvent('crash', { speed: impact }); }
     }
     if (waterStep(dt)) return;       // swamped: you are out and swimming (§68)
-    const reach = horn ? 4 : 2;      // the horn clears a longer stretch ahead
-    life.setThreat(Math.abs(v.fwd) > 1 || horn ? { x: v.x + Math.sin(v.yaw) * reach, z: v.z + Math.cos(v.yaw) * reach, r: (horn ? 3.6 : 2.2) + Math.abs(v.fwd) * 0.15 } : null);
+    life.setThreat(threatOf(v.kind === 'auto' ? 0.75 : 0.45, 1, horn));
     // player rides in the seat (same offsets as the crowd riders in life.js), tilted with the lean
     seat.set(...S.seat).applyAxisAngle(_fw, lean).applyAxisAngle(_up, v.yaw);
     rig.player.position.set(v.x + seat.x, seat.y + (v.y || 0), v.z + seat.z);

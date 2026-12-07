@@ -628,6 +628,80 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
     w.V.set(w.idx, w.pos, w.yaw, w.scale, w.pause > 0 ? 'idle' : H.clip, w.phase);
   }
 
+  // ---- getting out of the way of the player's vehicle (§70). It used to be a slide: anyone inside a circle in
+  // front of the vehicle was pushed sideways at 4 m/s, still facing up the street and walking on the spot (or
+  // standing in their chat pose). Now each person in the vehicle's path (a corridor ahead of it, as long as
+  // 2 m + 1.6 s of travel, 2.2 s with the horn) notices it after a reaction time (0.15–0.5 s, quicker for the
+  // horn), turns to the side away from its path (towards the footpath if dead ahead) and walks or, when time
+  // is short, runs clear of it, how fast set by how far they still have to go over the time left. Clear (or
+  // once it has passed / stopped), they turn and stare at it for a moment, then carry on: walkers drift back to
+  // their line, standers stay put. Pressed against the shop fronts with nowhere to go, they freeze facing it.
+  function threatTo(w) {
+    const T = threat;
+    if (!T) return null;
+    const dx = w.pos.x - T.x, dz = w.pos.z - T.z;
+    const along = dx * T.hx + dz * T.hz, lat = dx * T.hz - dz * T.hx;     // lat > 0 = along (hz, -hx)
+    const look = 2 + T.speed * (T.horn ? 2.2 : 1.6), clear = T.half + 0.85;
+    if (along < -0.6 || along > look || Math.abs(lat) > clear + (T.horn ? 0.6 : 0)) return null;
+    return { along, lat, clear, ttc: Math.max(0, along - T.half - 1) / Math.max(T.speed, 0.5) };
+  }
+  const xLimits = (w) => (w.pos.z > GHAT.plazaZ + 2 ? [-5.6, 5.9] : [-30, 9]);   // street footpaths / ghat plaza
+  function evadeStep(w, dt) {
+    let E = w.evade;
+    const k = threatTo(w);
+    if (!E) {
+      if (!k) return false;
+      // pick the side: away from the vehicle's line; dead ahead, towards their own footpath (the near kerb)
+      let side = Math.abs(k.lat) > 0.25 ? Math.sign(k.lat) : 0;
+      if (!side) { const ex = threat.hz; side = Math.sign(ex * (w.pos.x || 1)) || 1; }
+      // not enough room that way (the shop fronts are close): cross to the other side instead, if that has more
+      const room = (sd) => { const ex = threat.hz * sd, [x0, x1] = xLimits(w); return Math.abs(ex) < 0.2 ? 9 : (ex > 0 ? x1 - w.pos.x : w.pos.x - x0) / Math.abs(ex); };
+      const needOf = (sd) => k.clear + 0.35 - sd * k.lat;              // lateral metres to clear on that side
+      if (room(side) < needOf(side) && room(-side) - needOf(-side) > room(side) - needOf(side)) side = -side;
+      w.evade = E = { side, react: threat.horn ? R(0.08, 0.25) : R(0.15, 0.5), v: 0, look: 0, walking: !w.standing && !(w.pause > 0),
+        lane: w.laneX ?? w.pos.x, vx: threat.x, vz: threat.z, hx: threat.hz, hz: -threat.hx };
+    }
+    if (threat) { E.vx = threat.x; E.vz = threat.z; E.hx = threat.hz; E.hz = -threat.hx; }
+    if (E.react > 0) { E.react -= dt; return false; }               // hasn't noticed yet: carries on as before
+    const turn = (want, rate) => { w.yaw += ((((want - w.yaw + Math.PI) % TAU) + TAU) % TAU - Math.PI) * Math.min(1, dt * rate); };
+    if (k && E.look === 0) {
+      // escape: across the path, a little of the old walk kept so it reads as a swerve, not a sidestep
+      const ex = E.hx * E.side, ez = E.hz * E.side;
+      const need = Math.max(0, k.clear + 0.35 - Math.abs(k.lat));
+      const sp = THREE.MathUtils.clamp((need / Math.max(k.ttc, 0.25)) * 1.4, 1.3, 3.8);
+      E.v += (sp - E.v) * Math.min(1, dt * 6);
+      const fw = E.walking ? w.dir * Math.min(w.speed, 1) * 0.35 : 0;
+      const [x0, x1] = xLimits(w);
+      const nx = w.pos.x + ex * E.v * dt;
+      if (nx < x0 || nx > x1) {                                       // no room that way: back to the wall, freeze
+        w.pos.x = THREE.MathUtils.clamp(nx, x0, x1);
+        turn(Math.atan2(E.vx - w.pos.x, E.vz - w.pos.z), 10);
+        w.phase += dt / w.V.clips.idle.duration;
+        w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', w.phase);
+        return true;
+      }
+      w.pos.x = nx; w.pos.z += ez * E.v * dt + fw * dt; if (!w.ghat) w.pos.z = wrap(w.pos.z);   // the ghat lies outside the street loop
+      turn(Math.atan2(ex * E.v, ez * E.v + fw), 9);
+      const run = E.v > 2.3 && !!w.V.clips.run;
+      w.phase += (dt * E.v) / ((run ? 2.38 : 1.35) * w.scale);
+      w.V.set(w.idx, w.pos, w.yaw, w.scale, run ? 'run' : 'walk', w.phase);
+      return true;
+    }
+    // clear: stop and stare at it, then go back to what they were doing
+    if (E.look === 0) E.look = R(0.7, 1.5);
+    E.look -= dt;
+    turn(Math.atan2(E.vx - w.pos.x, E.vz - w.pos.z), 6);
+    w.phase += dt / w.V.clips.idle.duration;
+    w.V.set(w.idx, w.pos, w.yaw, w.scale, 'idle', w.phase);
+    if (E.look <= 0 || (k && E.look < 0.5 && k.ttc < 0.8)) {
+      w.evade = null;
+      if (k) return true;                                           // still in the way: go again next frame
+      if (E.walking) { w.laneX = E.lane; w.standing = false; }
+      else w.face = w.yaw;
+    }
+    return true;
+  }
+
   /** traffic police bike (police.js): white bike, rider in khaki; positioned by police.js like a driven car */
   function addPolice(x, z, yaw) {
     if (!fleet) return null;
@@ -656,6 +730,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
       if (w.fight) { fightStep(w, dt, player); continue; }   // hitting back (§37)
       if (w.flee) { fleeStep(w, dt); continue; }
       if (w.retch) { retchStep(w, dt); continue; }
+      if ((w.evade || threat) && !w.busy && evadeStep(w, dt)) continue;   // out of the way of your vehicle (§70)
       if (w.ghat) { homeStep(w, dt); continue; }
       if (w.goal) {                                    // an owner walking back to their vehicle
         const v = w.goal;
@@ -670,10 +745,6 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         w.V.set(w.idx, w.pos, w.yaw, w.scale, 'walk', w.phase);
         continue;
       }
-      if (threat && !w.busy) {                         // step aside from a driven vehicle
-        const dx = w.pos.x - threat.x, dz = w.pos.z - threat.z;
-        if (dx * dx + dz * dz < threat.r * threat.r) w.pos.x = THREE.MathUtils.clamp(w.pos.x + (dx >= 0 ? 1 : -1) * dt * 4, -5.6, 5.9);
-      }
       if (w.pause > 0) {                               // staring (theft reaction) / waiting passenger
         w.pause -= dt;
         w.yaw = w.face;
@@ -687,6 +758,7 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         if (Math.abs(w.toX - w.pos.x) < 0.01) w.toX = undefined;
       }
       if (!w.standing) {
+        const x0 = w.pos.x;
         w.pos.z = wrap(w.pos.z + w.dir * w.speed * dt);
         // cows (§53): a cow standing in the footpath lane used to be walked straight through. Step sideways round
         // one that is 0–2.2 m ahead and within 1 m of the line, hard push-out under 0.75 m, and drift back to the
@@ -703,7 +775,10 @@ export function createLife(world, layout, obstacles, crowd, parked = []) {
         }
         if (!dodge && w.laneX !== undefined) { w.pos.x += THREE.MathUtils.clamp(w.laneX - w.pos.x, -dt * 0.6, dt * 0.6); if (Math.abs(w.laneX - w.pos.x) < 0.01) w.laneX = undefined; }
         w.phase += (dt * w.speed) / (1.35 * w.scale);          // walk clip covers 1.35 m per cycle
-        w.yaw = w.dir > 0 ? 0 : Math.PI;
+        // face where the feet go (§70): drifting back to the lane or round a cow used to be a sideways slide with
+        // the body square to the street; now the heading leans into it (eased, so a one-frame push doesn't snap it)
+        const want = Math.atan2((w.pos.x - x0) / Math.max(dt, 1e-3), w.dir * Math.max(w.speed, 0.3));
+        w.yaw += ((((want - w.yaw + Math.PI) % TAU) + TAU) % TAU - Math.PI) * Math.min(1, dt * 8);
       } else {
         w.phase += dt / w.V.clips[w.clip].duration;
       }
