@@ -82,8 +82,9 @@ export class CameraRig {
    *  - circle {px, pz, r} (poles, trunks): pushed out radially, so you slip round them.
    *  Two passes settle corners where two colliders meet. Exposed for river.js, which moves the player itself. */
   pushOut(p, r = 0.32) {
+    const dyn = this.dynamicSolids ? this.dynamicSolids() : null;   // parked vehicles, which can move (§35.2)
     for (let pass = 0; pass < 2; pass++) {
-      for (const b of this.solids) {
+      for (const b of dyn ? this.solids.concat(dyn) : this.solids) {
         const dx = p.x - b.px, dz = p.z - b.pz;
         if (b.r !== undefined) {
           const R = b.r + r, d2 = dx * dx + dz * dz;

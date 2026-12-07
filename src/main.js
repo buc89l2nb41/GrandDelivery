@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
 import { CSM } from 'three/addons/csm/CSM.js';
-import { buildWorld, LAYOUT } from './world.js';
+import { buildWorld, LAYOUT, PARKED_HALF } from './world.js';
 import { loadAtmosphere, createSky, hazeUniforms, patchHaze } from './atmosphere.js';
 import { createPost } from './post.js';
 import { CameraRig } from './controls.js';
@@ -122,7 +122,20 @@ let avatar = null, playerVisual = null;
 try { avatar = new Avatar(await loadCharacter('player_m', setupMaterial)); }
 catch (e) { console.warn('player GLB failed, using capsule', e); playerVisual = createPlayerVisual(life.crowdMaterial); }
 const rig = new CameraRig(camera, renderer.domElement, world, avatar ? avatar.root : playerVisual.mesh);
-rig.solids = solids;   // shop / kiosk footprints the player can't walk through (METHODS §35)
+rig.solids = solids;   // shop / kiosk / prop footprints the player can't walk through (METHODS §35)
+// parked vehicles block walking where they stand now: they can be stolen, driven off and left elsewhere (§35.2)
+{
+  const dyn = [];
+  rig.dynamicSolids = () => {
+    dyn.length = 0;
+    for (const v of life.vehicles) {
+      if (!v.parked || v.driven || !PARKED_HALF[v.kind]) continue;
+      const [hw, hl] = PARKED_HALF[v.kind];
+      dyn.push({ px: v.x, pz: v.z, c: Math.cos(v.yaw), s: Math.sin(v.yaw), x0: -hw, x1: hw, z0: -hl, z1: hl });
+    }
+    return dyn;
+  };
+}
 rig.setPreset(1);
 const propCount = await loadProps(world, LAYOUT, setupMaterial);
 const dust = createDust();

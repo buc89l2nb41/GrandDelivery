@@ -19,6 +19,9 @@ export const LAYOUT = {
   zMax: 80,
 };
 LAYOUT.railTop = LAYOUT.embankH + 0.32;
+/** half width / half length of parked vehicles as walk colliders (collide.js sizes: auto 1.42 × 2.84 m,
+ *  bike 0.76 × 1.92 m); models face +z (METHODS §35.2) */
+export const PARKED_HALF = { auto: [0.71, 1.42], bike: [0.38, 0.96] };
 LAYOUT.driveZMin = -167;      // vehicles stop on the ghat plaza, short of the river wall (METHODS §28)
 
 /** The river at the south end of the street (METHODS §28). It runs across the street axis (along x) and
@@ -48,10 +51,19 @@ export function bedAt(z) {
   const Rv = RIVER, dw = Math.min(Rv.north - z, z - Rv.south), t = Math.min(1, Math.max(0, (dw - 0.4) / 7));
   return Rv.water - Rv.shelf + (Rv.bed - Rv.water + Rv.shelf) * t * t * (3 - 2 * t);
 }
-/** ground height under (x, z): street 0, ghat steps, or the riverbed */
+/** the street-side face of the railway embankment (METHODS §35.2): the rock slope (2.4 m board centred 3.4 m
+ *  short of the rail line, tilted 0.42 rad) climbs from the street at x ≈ 8.5 to the ballast top (embankH) at
+ *  x ≈ 10.7. Same numbers as the meshes in buildWorld, so feet stay on the rocks. 0 off the embankment. */
+export function embankAt(x, z) {
+  const L = LAYOUT;
+  if (!((z >= RIVER.north && z <= 290) || (z >= -410 && z <= RIVER.south))) return 0;   // the bridge has none
+  const cx = L.railX - 3.4, top = L.embankH * 0.45 + 0.06;
+  return Math.min(L.embankH, Math.max(0, top + (x - cx) * Math.tan(0.42)));
+}
+/** ground height under (x, z): street 0 (or the embankment slope), ghat steps, or the riverbed */
 export function groundAt(x, z) {
   const Rv = RIVER;
-  if (z >= Rv.north || z <= Rv.south) return 0;
+  if (z >= Rv.north || z <= Rv.south) return x > 8 ? embankAt(x, z) : 0;
   const depthN = (Rv.north - z) / Rv.tread, depthS = (z - Rv.south) / Rv.tread, bed = bedAt(z);
   if (x >= Rv.ghat[0] && x <= Rv.ghat[1] && depthN < Rv.steps) return Math.max(bed, -(Math.floor(depthN) + 1) * Rv.rise);
   if (x >= Rv.farGhat[0] && x <= Rv.farGhat[1] && depthS < Rv.steps) return Math.max(bed, -(Math.floor(depthS) + 1) * Rv.rise);
@@ -562,6 +574,7 @@ export function buildWorld() {
     box(b, billboardMaterial(), 0.15, 3.0, 6.0, 0.1, 5.6, 0);
     b.position.set(9.0, 0, -12);
     b.rotation.y = -0.35;
+    b.userData.solid = [[-0.14, 0.14, -2.74, -2.46], [-0.14, 0.14, 2.46, 2.74]];   // the two posts (§35.2)
     statics.add(b);
   }
 
@@ -663,7 +676,11 @@ export function buildWorld() {
   const parked = [];
   const park = (kind, colour, x, z, ry) => {
     if (vehicleModels[kind]) parked.push({ kind, colour: kind === 'bike' ? pick(BIKE_PAINT) : colour, x, z, ry });
-    else place(kind === 'auto' ? autoRickshaw(colour) : motorbike(), x, z, ry);
+    else {
+      const o = place(kind === 'auto' ? autoRickshaw(colour) : motorbike(), x, z, ry);
+      const [hw, hl] = PARKED_HALF[kind];
+      o.userData.solid = [[-hw, hw, -hl, hl]];   // primitive fallback: a static walk collider (§35.2)
+    }
   };
   park('auto', '#c9a83a', -3.1, 18, 0.12);
   park('auto', '#c9a83a', -2.6, -34, -0.3);

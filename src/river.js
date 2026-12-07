@@ -380,7 +380,8 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
   const prints = createFootprints(world, setupMaterial);    // wet shoe prints on dry ground (§34)
   st.feetWater = 0; st.strideAcc = 0; st.side = 1;
   game.toxic = game.toxic || 0;
-  rig.bounds = (z) => (z < Rv.plaza - 0.6 ? [Rv.xMin, Rv.xMax] : [-5.5, 10.8]);
+  // street east edge 11.0: up the embankment slope onto the ballast shoulder, short of the sleepers / train (§35.2)
+  rig.bounds = (z) => (z < Rv.plaza - 0.6 ? [Rv.xMin, Rv.xMax] : [-5.5, 11.0]);
   rig.floorAt = (x, z) => groundAt(x, z);
 
   const P = () => rig.player.position;
