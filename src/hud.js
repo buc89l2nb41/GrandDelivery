@@ -15,6 +15,20 @@ const CSS = `
 #hud .mission li.active::before { border-color: #f2a23a; background: #f2a23a55; }
 #hud .mission li.done { color: #8fb996; text-decoration: line-through; }
 #hud .mission li.done::before { border-color: #6fbf73; background: #6fbf73; }
+/* quest offer (METHODS §66): walking up to a quest giver shows what the job is before you take it */
+#hud .offer { position: absolute; left: 50%; bottom: 92px; transform: translate(-50%, 12px); width: 360px; opacity: 0; transition: opacity .18s, transform .18s;
+  background: linear-gradient(160deg, rgba(20,24,28,.9), rgba(20,24,28,.72)); border-left: 4px solid #f2a23a; border-radius: 4px 12px 12px 4px; padding: 12px 16px 10px;
+  box-shadow: 0 8px 26px rgba(0,0,0,.35); pointer-events: none; }
+#hud .offer.show { opacity: 1; transform: translate(-50%, 0); }
+#hud .offer .who { font-size: 12px; color: #e7d9c0; opacity: .9; }
+#hud .offer .title { font-size: 18px; font-weight: 800; margin: 1px 0 2px; }
+#hud .offer .hi { font-size: 12px; color: #e7d9c0; opacity: .7; margin-bottom: 6px; }
+#hud .offer .desc { font-size: 13px; color: #eee; line-height: 1.45; margin-bottom: 8px; }
+#hud .offer .row { font-size: 12.5px; color: #cfd6dc; margin: 2px 0; }
+#hud .offer .row b { color: #fff; font-weight: 700; }
+#hud .offer .ok { color: #8fdc93; } #hud .offer .no { color: #ff8a7a; }
+#hud .offer .go { margin-top: 9px; font-size: 14px; font-weight: 800; color: #1b1b1b; background: #f2a23a; display: inline-block; padding: 4px 12px; border-radius: 6px; }
+#hud .offer .go.off { background: #59636b; color: #dfe3e6; }
 #hud .mission .timer { margin-top: 8px; font-size: 13px; color: #ffd08a; font-variant-numeric: tabular-nums; }
 #hud .stats { position: absolute; right: 18px; top: 18px; text-align: right; }
 #hud .money { font-size: 30px; font-weight: 800; color: #ffe3a3; text-shadow: 0 2px 8px rgba(0,0,0,.5); font-variant-numeric: tabular-nums; }
@@ -100,7 +114,7 @@ export function createHUD() {
     <div class="stats"><div class="money"><small>₹</small><span>0</span></div><div class="bar"><i class="lag"></i><div></div><i class="flash"></i></div><div class="barlabel">HEALTH</div><div class="tox"><div></div></div><div class="toxlabel">오염 · CONTAMINATION</div><div class="breath"><div></div></div><div class="breathlabel">숨 · BREATH</div><div class="heat"></div></div>
     <div class="map"><canvas width="380" height="380"></canvas></div>
     <div class="under"></div><div class="grime"></div><div class="toast"></div><div class="hint"></div><div class="hit"></div><div class="lowvig"></div>
-    <div class="speedo"><b>0</b><span>KM/H</span></div><div class="nav"><i></i><span></span></div><div class="pops"></div>`;
+    <div class="speedo"><b>0</b><span>KM/H</span></div><div class="nav"><i></i><span></span></div><div class="pops"></div><div class="offer"></div>`;
   document.body.appendChild(root);
   const q = (s) => root.querySelector(s);
   const mapCtx = q('.map canvas').getContext('2d');
@@ -121,6 +135,22 @@ export function createHUD() {
       q('.mission ul').innerHTML = steps.map((s, i) => `<li class="${i < activeIdx ? 'done' : i === activeIdx ? 'active' : ''}">${s}</li>`).join('');
     },
     setTimer(text) { q('.mission .timer').textContent = text; },
+    /** quest offer card (§66): o = { who, title, hi, desc, need, needOk, needHow, pay, best, color } or null to hide */
+    offer(o) {
+      const el = q('.offer');
+      if (!o) { el.classList.remove('show'); this._offerKey = null; return; }
+      const key = o.title + o.needOk + (o.best || '');
+      if (this._offerKey !== key) {
+        this._offerKey = key;
+        el.style.borderLeftColor = o.color;
+        el.innerHTML = `<div class="who">${o.who}</div><div class="title" style="color:${o.color}">${o.title}</div><div class="hi">${o.hi}</div>`
+          + `<div class="desc">${o.desc}</div>`
+          + `<div class="row">조건: <b class="${o.needOk ? 'ok' : 'no'}">${o.need}${o.needOk ? ' ✓' : ''}</b>${o.needOk ? '' : ` — ${o.needHow}`}</div>`
+          + `<div class="row">보상: <b>${o.pay}</b>${o.best ? ` · 최고 기록 <b>${o.best}</b>` : ''}</div>`
+          + `<div class="go${o.needOk ? '' : ' off'}">${o.needOk ? 'E  수락하기' : '조건을 맞추고 E'}</div>`;
+      }
+      el.classList.add('show');
+    },
     /** health 0..100, called every frame. A drop also plays the hit feedback (METHODS §38): the bar flashes and
      *  shakes, a pale "lost" chunk lingers behind the fill and drains after 0.4 s, and a red damage number pops
      *  out beside the bar. Slow drains (river contamination, a fraction per frame) are pooled and shown as a

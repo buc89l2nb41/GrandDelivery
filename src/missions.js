@@ -1,8 +1,9 @@
 // Side jobs (mini missions) next to the delivery mission (METHODS §23).
 // Every job is a small object: start point + colour + requirement (auto / bike / on foot / any) and
 // begin() / tick(dt) -> 'run' | 'win' | 'fail'. The manager shows start rings + minimap dots while idle,
-// starts a job when the player walks or drives into its ring, drives the HUD card (steps, timer) and pays
-// ₹ on success. While a job runs, main.js pauses the delivery mission (missions.active).
+// each with a quest giver standing beside it under a floating "!" (§66); walking (or driving) up to the giver
+// shows an offer card (what, requirement, reward, record) and E takes the job. It then drives the HUD card
+// (steps, timer) and pays ₹ on success. While a job runs, main.js pauses the delivery mission (missions.active).
 //   taxi   ऑटो सवारी   steal an auto, pick up a waiting passenger, drop them off before the timer
 //   chai   चाय रेस     on a motorbike, hand out chai at five stalls along the street against the clock
 //   cow    गौरी को घर  a cow startled by the train horn wanders off; walk up, calm her, lead her home
@@ -26,7 +27,7 @@ const SCORE = {
   river: { better: 'lo', of: (J) => 90 - J.timer, fmt: (v) => `${v.toFixed(1)}초` },
 };
 
-export function createMissions({ world, life, cattle, drive, rig, hud, game, save = { records: {} }, ghost: ghostObj = null, onChange = () => {}, onEvent = () => {} }) {
+export function createMissions({ world, life, cattle, drive, rig, hud, game, save = { records: {} }, isPaused = () => false, ghost: ghostObj = null, onChange = () => {}, onEvent = () => {} }) {
   const P = () => rig.player.position;
   const near = (a, b, r) => Math.hypot(a.x - b.x, a.z - b.z) < r;
   const fmt = (s) => `${Math.max(0, s).toFixed(1)}초`;
@@ -35,6 +36,7 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
   const JOBS = [
     {
       id: 'taxi', color: '#ffd54a', at: { x: -2.6, z: 47 }, need: 'auto',
+      who: '오토 조합원', desc: '사원 앞에서 기다리는 손님을 오토릭샤로 태워 45초 안에 기차역까지 모셔다 주세요.', pay: '₹150 + 남은 시간 보너스',
       title: '오토 손님 모시기', hi: 'ऑटो सवारी — मीटर से चलेंगे', tag: 'SIDE JOB · ऑटो',
       begin(J) {
         J.pick = { x: -3.7, z: 2, name: '하누만 사원 앞' };
@@ -73,6 +75,7 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
     },
     {
       id: 'chai', color: '#8bc34a', at: { x: -1.6, z: 35 }, need: 'bike',
+      who: '차이 가게 주인', desc: '오토바이를 타고 거리의 노점 다섯 곳에 뜨거운 차이를 55초 안에 돌려 주세요.', pay: '₹300 + 남은 시간 보너스',
       title: '차이 배달 레이스', hi: 'गरम चाय — पाँच दुकानें', tag: 'SIDE JOB · चाय',
       begin(J) {
         J.stops = [{ x: -4.4, z: 12, name: '재봉집' }, { x: 5.0, z: -9, name: '사이클 수리점' }, { x: -4.5, z: -38, name: '약국' },
@@ -99,6 +102,7 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
     },
     {
       id: 'cow', color: '#ef8a80', at: { x: 1.4, z: -13 }, need: 'foot',
+      who: '가우리의 주인', desc: '기차 경적에 놀란 소 가우리가 달아났어요. 걸어서 다가가 이마를 쓰다듬어 달래고 집까지 데려와 주세요.', pay: '₹250',
       title: '가우리를 집으로', hi: 'गौरी को घर ले चलो', tag: 'SIDE JOB · गौरी',
       begin(J) {
         if (!cattle) return false;
@@ -139,6 +143,7 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
     },
     {
       id: 'trial', color: '#b388ff', at: { x: 0.6, z: 68 }, need: null,
+      who: '동네 레이서', desc: '북쪽 끝에서 남쪽 끝까지 게이트 다섯 개를 통과하세요. 걸어도, 타도 됩니다. 20초 안이면 금, 28초 은, 40초 동.', pay: '금 ₹400 · 은 ₹250 · 동 ₹120',
       title: '골목 타임 트라이얼', hi: 'गली दौड़ — घड़ी चालू', tag: 'SIDE JOB · दौड़',
       begin(J) {
         J.gates = [40, 5, -30, -65, -100].map((z, k) => ({ x: 0, z, name: `게이트 ${k + 1}` }));
@@ -178,6 +183,7 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
     },
     {
       id: 'river', color: '#4dd0e1', at: { x: -2.5, z: RIVER.plaza - 1.5 }, need: 'foot',
+      who: '약국 주인', desc: '강 건너 빨래터에 약을 전해 주세요. 나룻배(₹30, 느림)를 타도 되고, 헤엄쳐도 됩니다(빠르지만 물이 더러워요).', pay: '₹200 + 남은 시간 보너스',
       title: '강 건너 약 배달', hi: 'नदी पार — दवा पहुँचाओ', tag: 'SIDE JOB · नदी',
       begin(J) {
         J.drop = { x: -24, z: RIVER.south - 14.5, name: '빨래터 아저씨' };
@@ -221,6 +227,50 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
   })();
   ghost.root.visible = false;
   world.add(ghost.root);
+
+  // ---- quest givers (§66). Rings that started a job the moment you crossed them were easy to trip by accident
+  // and never said what the job was. Now a person stands at each ring's kerb side (a borrowed walker, life.js
+  // borrowPassenger: busy, idle, turned toward you when you come near) with a bobbing "!" in the job's colour
+  // above the head. Within 3 m of the giver (on foot or in a vehicle) the offer card shows; E takes the job.
+  const bang = (color) => {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d');
+    g.fillStyle = color; g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 8;
+    g.beginPath(); g.arc(64, 64, 52, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.fillStyle = '#fff'; g.font = 'bold 88px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('!', 64, 70);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, fog: false, toneMapped: false }));   // true colour through the haze
+    sp.scale.setScalar(0.6); sp.renderOrder = 5;
+    return sp;
+  };
+  for (const J of JOBS) {
+    const side = J.at.x < 0 ? -1 : 1;                                  // stand toward the nearer kerb
+    J.giverAt = { x: J.at.x + side * 1.15, z: J.at.z };
+    J.bang = bang(J.color); world.add(J.bang);
+  }
+  let givers = false;
+  function placeGivers() {
+    givers = true;
+    for (const J of JOBS) {
+      const w = life.borrowPassenger(J.giverAt.x, J.giverAt.z, J.at.x < 0 ? Math.PI / 2 : -Math.PI / 2);
+      if (w) { w.giver = J; J.giver = w; }
+    }
+  }
+  let offer = null;
+  function offerFor(J) {
+    const r = save.records[J.id];
+    const needTxt = J.need === 'auto' ? '오토릭샤' : J.need === 'bike' ? '오토바이' : J.need === 'foot' ? '걸어서' : '아무거나';
+    const how = J.need === 'auto' ? '근처 오토릭샤에 F로 타고 다시 오세요' : J.need === 'bike' ? '근처 오토바이에 F로 타고 다시 오세요' : 'F로 내려서 걸어오세요';
+    return { who: J.who, title: J.title, hi: J.hi, desc: J.desc, need: needTxt, needOk: meets(J.need), needHow: how,
+      pay: J.pay, best: r ? SCORE[J.id].fmt(r.best) : null, color: J.color };
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyE' || e.repeat || !offer || active || rig.mode !== 'third' || isPaused()) return;
+    e.questHandled = true;                                             // main.js: not also a chai / pet / ferry
+    if (!meets(offer.need)) { hud.toast(NEED_TEXT[offer.need], 2.4); return; }
+    const J = offer; offer = null; hud.offer(null);
+    start(J);
+  });
 
   let active = null, cooldown = 0, nagCd = 0, lastStep = -1, lastFail = null;
   const meets = (need) => (need === 'foot' ? !drive.active : need ? drive.kind === need : true);
@@ -302,17 +352,32 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
       m.visible = !active && cooldown <= 0;
       m.userData.ring.rotation.y = t; m.scale.setScalar(0.85 + Math.sin(t * 3) * 0.04);
     }
-    if (!playing) return;
-    if (!active) {
-      if (cooldown > 0) return;
-      for (const J of JOBS) {
-        if (!near(P(), J.at, 1.9)) continue;
-        if (!meets(J.need)) { if (nagCd <= 0) { hud.toast(NEED_TEXT[J.need], 2.4); nagCd = 3; } continue; }
-        start(J);
-        break;
+    if (!givers && life.walkers.length) placeGivers();
+    const idle = !active && cooldown <= 0;
+    for (const J of JOBS) {
+      J.bang.visible = idle;
+      J.bang.position.set(J.giverAt.x, 2.3 + Math.sin(t * 2.6 + J.at.z) * 0.08, J.giverAt.z);
+      const w = J.giver;
+      if (!w) continue;
+      const far = Math.hypot(P().x - J.giverAt.x, P().z - J.giverAt.z);
+      // knocked about or wandered off: back on the spot once you are out of sight
+      if (!w.down && !w.flee && !w.fight && Math.hypot(w.pos.x - J.giverAt.x, w.pos.z - J.giverAt.z) > 0.6 && far > 25) {
+        w.pos.set(J.giverAt.x, 0, J.giverAt.z); w.busy = true; w.standing = true; w.clip = 'idle'; w.pause = 1e9; w.goal = null;
       }
+      if (far < 6 && !w.down) w.face = Math.atan2(P().x - w.pos.x, P().z - w.pos.z);   // looks at you as you come
+    }
+    if (!playing) { if (offer) { offer = null; hud.offer(null); } return; }
+    if (!active) {
+      let best = null, bd = 3;
+      if (cooldown <= 0) for (const J of JOBS) {
+        const d = Math.hypot(P().x - J.giverAt.x, P().z - J.giverAt.z);
+        if (d < bd) { bd = d; best = J; }
+      }
+      offer = best;
+      hud.offer(best ? offerFor(best) : null);
       return;
     }
+    if (offer) { offer = null; hud.offer(null); }
     const r = active.tick(active, dt);
     if (r !== 'run') { finish(r); return; }
     const si = active.stepIdx ? active.stepIdx(active) : active.stage ?? 0;
@@ -335,16 +400,12 @@ export function createMissions({ world, life, cattle, drive, rig, hud, game, sav
     if (active) return null;
     if (lastFail && performance.now() < lastFail.until) return `R: 다시 도전 — ${lastFail.J.title}`;
     if (cooldown > 0) return null;
-    for (const J of JOBS) {
-      if (!near(P(), J.at, 5)) continue;
-      const r = save.records[J.id];
-      const need = J.need === 'auto' ? '오토릭샤로' : J.need === 'bike' ? '오토바이로' : J.need === 'foot' ? '걸어서' : '무엇으로든';
-      return `${J.title} · ${need} 링에 들어가면 시작${r ? ` · 최고 ${SCORE[J.id].fmt(r.best)}` : ''}`;
-    }
+    if (offer) return `E: ${offer.title} 수락`;
+    for (const J of JOBS) if (near(P(), J.giverAt, 9)) return `${J.who}에게 다가가 보세요 — 의뢰가 있어요`;
     return null;
   }
   /** where the arrow/route should point: current target, else null */
   const objective = () => (active ? { ...active.target(active), color: active.color } : null);
 
-  return { update, mapMarkers, hint, objective, jobs: JOBS, get active() { return active; }, start: (id) => start(JOBS.find((J) => J.id === id)) };
+  return { update, mapMarkers, hint, objective, jobs: JOBS, get active() { return active; }, get offer() { return offer; }, start: (id) => start(JOBS.find((J) => J.id === id)) };
 }

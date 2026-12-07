@@ -174,10 +174,18 @@ scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material 
 const post = createPost(renderer, scene, camera);
 // GTAO renders its depth/normal prepass with an override material that knows nothing about our
 // texture-skinned instancing (people would be stamped in bind pose), so hide the crowd for that pass.
+// Sprites ("!" over quest givers, hearts) have the same problem: the override ignores their alpha, so
+// each would occlude as a full square and leave a black box in the AO (§66). They go too.
 {
   const gtaoRender = post.gtao.render.bind(post.gtao);
   const crowdMeshes = Object.values(crowd).map((V) => V.mesh);
-  post.gtao.render = (...a) => { for (const m of crowdMeshes) m.visible = false; gtaoRender(...a); for (const m of crowdMeshes) m.visible = true; };
+  const flat = () => { try { return [...crowdMeshes, ...hearts, ...missions.jobs.map((J) => J.bang)]; } catch { return crowdMeshes; } };   // before those exist (warm-up render)
+  post.gtao.render = (...a) => {
+    const hide = flat().filter((m) => m.visible);
+    for (const m of hide) m.visible = false;
+    gtaoRender(...a);
+    for (const m of hide) m.visible = true;
+  };
 }
 
 let brightness = 1;   // player setting (pause menu), multiplies the tuned exposure
@@ -299,6 +307,7 @@ const drive = createDriving({
 });
 const missions = createMissions({
   world, life, cattle, drive, rig, hud, game, save,
+  isPaused: () => pause.open,                            // pause is created further down; read lazily
   ghost: createGhost(avatar ? await loadCharacter('player_m', () => {}) : null),
   onEvent(type, J, info) {
     if (type === 'start') audio.sfx('start');
@@ -531,6 +540,7 @@ function interactHint() {
 }
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyE' || e.repeat || rig.mode !== 'third' || drive.active || pause.open || interactCd > 0) return;
+  if (e.questHandled || missions.offer) return;          // E at a quest giver takes the job (§66)
   // the constable after you, within 3 m: pay him off (§40) — works even while you lie on the ground
   if (police.bribe()) { interactCd = 0.8; return; }
   const p = rig.player.position;

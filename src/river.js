@@ -425,7 +425,7 @@ float rbN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
     return null;
   }
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyE' || e.repeat || rig.mode !== 'third' || drive.active || isPaused() || ferry.rider) return;
+    if (e.code !== 'KeyE' || e.repeat || e.questHandled || rig.mode !== 'third' || drive.active || isPaused() || ferry.rider) return;
     const pm = nearPump();
     if (pm) {
       if (game.toxic <= 1) { hud.toast('깨끗해요 — 씻을 필요 없어요', 1.4); return; }
