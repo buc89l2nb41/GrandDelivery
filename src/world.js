@@ -329,7 +329,7 @@ function handcart() {
 }
 
 // ---------- train ----------
-const PERSON_COLORS = ['#e8e2d6', '#c9c2b4', '#8a3b32', '#3b4a6b', '#6c5a3f', '#d9a441', '#4f6e58', '#efe9dc', '#7a6d8a', '#b85c3c'];
+export const PERSON_COLORS = ['#e8e2d6', '#c9c2b4', '#8a3b32', '#3b4a6b', '#6c5a3f', '#d9a441', '#4f6e58', '#efe9dc', '#7a6d8a', '#b85c3c'];
 
 export function createTrain() {
   const train = new THREE.Group();
@@ -341,7 +341,7 @@ export function createTrain() {
   const railTop = LAYOUT.railTop;
   const bodyBottom = railTop + 1.05;
   const bodyH = 3.25;
-  const people = []; // {x,y,z,h,color}
+  const people = []; // { kind: 'sit' | 'stand' | 'door', x, y, z, yaw } in train space (§80)
 
   let z = 0;
   function bogies(len, z0) {
@@ -376,46 +376,30 @@ export function createTrain() {
     box(train, under, 2.4, 2.6, 0.8, 0, bodyBottom + 1.4, z0 + len / 2 + 0.4); // gangway
     bogies(len, z0);
 
-    // Passengers riding on the roof and standing at the open doors
-    const roofY = bodyBottom + bodyH + 0.38;
-    const n = 26 + Math.floor(rng() * 14);
-    for (let i = 0; i < n; i++) {
-      const sitting = chance(0.7);
-      people.push({
-        x: R(-1.15, 1.15), z: z0 + R(-len / 2 + 0.8, len / 2 - 0.8),
-        y: roofY, h: sitting ? R(0.75, 0.9) : R(1.55, 1.75), color: pick(PERSON_COLORS),
-      });
+    // Passengers riding on the roof and standing at the open doors (§80: drawn as crowd people, trainfolk.js).
+    // Spots in train space: most sit on the roof's edges facing out, legs over the side; a few stand along the
+    // middle of the roof; two hang out of each open door on the platform side.
+    const top = bodyBottom + bodyH + 0.45;                         // the crown of the curved roof
+    const surf = (x) => bodyBottom + bodyH + 0.45 * Math.sqrt(Math.max(0, 1 - (x / 1.5) ** 2));
+    for (const side of [-1, 1]) {
+      const n = 6 + Math.floor(rng() * 5);
+      for (let i = 0; i < n; i++) {
+        const zz = z0 - len / 2 + 1 + (len - 2) * (i + 0.5 + R(-0.3, 0.3)) / n;
+        people.push({ kind: 'sit', x: side * 1.2, y: surf(1.2), z: zz, yaw: side * Math.PI / 2 + R(-0.35, 0.35) });
+      }
+    }
+    for (let i = 0, n = 2 + Math.floor(rng() * 4); i < n; i++) {
+      people.push({ kind: 'stand', x: R(-0.45, 0.45), y: top, z: z0 + R(-len / 2 + 1.5, len / 2 - 1.5), yaw: R(0, 6.28) });
     }
     for (const dz of [-len / 2 + 1.0, len / 2 - 1.0]) {
-      for (let i = 0; i < 2; i++) {
-        people.push({ x: -1.75 - i * 0.05, z: z0 + dz + R(-0.3, 0.3), y: bodyBottom + 0.1, h: R(1.55, 1.7), color: pick(PERSON_COLORS) });
-      }
+      for (let i = 0; i < 2; i++) people.push({ kind: 'door', x: -1.62 - i * 0.12, y: bodyBottom + 0.1, z: z0 + dz + (i ? 0.45 : -0.1), yaw: -Math.PI / 2 + R(-0.5, 0.5) });
     }
     z += len + 0.8;
   }
   train.userData.length = z;
 
-  // Instanced people: body capsule + head sphere
-  const bodyGeo = new THREE.CapsuleGeometry(0.19, 1, 3, 8);
-  const headGeo = new THREE.SphereGeometry(0.11, 10, 8);
-  const pm = new THREE.MeshStandardMaterial({ roughness: 0.9 });
-  const hm = mat('#5a3f2e', 0.8);
-  const bodies = new THREE.InstancedMesh(bodyGeo, pm, people.length);
-  const heads = new THREE.InstancedMesh(headGeo, hm, people.length);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  const col = new THREE.Color();
-  people.forEach((pp, i) => {
-    const bh = pp.h - 0.24;                   // body height excluding head
-    s.set(1, (bh - 0.38) / 1.0, 1);           // capsule length scaled to fit
-    p.set(pp.x, pp.y + bh / 2, pp.z);
-    q.setFromEuler(new THREE.Euler(0, R(0, 6.28), R(-0.06, 0.06)));
-    bodies.setMatrixAt(i, m4.compose(p, q, s));
-    bodies.setColorAt(i, col.set(pp.color));
-    heads.setMatrixAt(i, m4.compose(p.set(pp.x, pp.y + bh + 0.08, pp.z), q.identity(), s.set(1, 1.1, 1)));
-  });
-  for (const im of [bodies, heads]) { im.castShadow = im.receiveShadow = true; }
+  train.userData.folk = people;
   mergeStatic(train);
-  train.add(bodies, heads);
   return train;
 }
 

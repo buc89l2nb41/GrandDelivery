@@ -28,6 +28,7 @@ import { createKeymap, ACTIONS } from './keys.js';
 import { createTouch } from './touch.js';
 import { createGhost } from './ghost.js';
 import { createRiver } from './river.js';
+import { createTrainFolk } from './trainfolk.js';
 import { createBlood, VOMIT } from './blood.js';
 import { createWorldMap } from './worldmap.js';
 import { RIVER, groundAt } from './world.js';
@@ -121,8 +122,9 @@ const setupMaterial = (m) => {
 
 // ---------- life, props, effects ----------
 const obstacles = [{ x: 1.0, z: 30 }, { x: -3.0, z: 8 }, { x: 2.6, z: -20 }, { x: 0.5, z: -70 }, { x: -3.1, z: 18 }, { x: -2.6, z: -34 }, { x: 3.1, z: -58 }];
-const crowd = await loadCrowd({ crowd_m1: 60, crowd_m2: 52, crowd_m3: 50, crowd_f1: 30, crowd_f2: 25, crowd_f3: 45, crowd_f4: 45 }, setupMaterial, { crowd_m2: ['idle', 'walk', 'run', 'baton'] });   // the constable's right fist round his lathi (§42), and his swing (§76)
+const crowd = await loadCrowd({ crowd_m1: 115, crowd_m2: 105, crowd_m3: 105, crowd_f1: 36, crowd_f2: 31, crowd_f3: 51, crowd_f4: 51 }, setupMaterial, { crowd_m2: ['idle', 'walk', 'run', 'baton'] });   // the constable's right fist round his lathi (§42), and his swing (§76)
 const life = createLife(world, LAYOUT, obstacles, crowd, parked);
+const trainFolk = createTrainFolk(train, crowd);   // the people on the train: crowd bodies from what is left after the street's (§80)
 const cattle = await createCattle(world, cowSpots, obstacles, setupMaterial);
 life.cows = cattle.cows;   // walkers step round cows (§53)
 // player: MPFB skinned character (falls back to the instanced capsule person if the GLB is missing)
@@ -863,6 +865,7 @@ function frame() {
     // with its front just inside the north portal (the whole 174 m train fits in the 190 m bore)
     if (train.position.z + train.userData.length < TUNNEL.south - 4) train.position.z = TUNNEL.north + 4;
   }
+  trainFolk.update(dt, t);                               // before life.update: it flushes the crowd instance buffers
   life.update(dt, t, rig.mode === 'third' && !drive.active ? rig.player.position : null, rig.mode === 'third' ? rig.player.position : camera.position);
   police.update(dt);
   bleedUpdate(dt);
