@@ -5,12 +5,14 @@
 //           x/z kept to the street, circle push-out against vehicles and cows
 //   escape  more than 35 m away, heat drains one ★ per 12 s; at 0 he gives up and rides back
 //   arrest  (§40) within 4 m while you are slow (< 4 m/s) or on foot: he pulls you off any vehicle, gets off his
-//           bike and comes at you with his lathi (baton). Blows every ~0.4 s (6–8 damage); the fourth one puts you
-//           on the ground; then the challan (fine ₹300 per ★), heat resets and he rides back.
+//           bike and comes at you with his lathi (baton). A blow every 0.62 s (6–8 damage); every fourth one knocks
+//           you flat for 1.8 s, then he goes on. There is no fine (§42): he beats you until you pay him (E) or die
+//           (hospital, respawn.)
 //           Hitting back: he takes 8 points of punches (a jab 1, the combo hook 2) before he goes down (each one +0.5★, flooring him +1★); he gets up
 //           after 6 s angrier. Running further than 30 m sends him back to his bike to chase again.
 //   settle  (§40) E within 3 m of him on foot (or his bike) while he is after you: hand over ₹200 per ★ and he
-//           lets it go (cheaper than the fine, and no beating). Not enough money: he keeps going.
+//           lets it go. Not enough money: he keeps going. It is the only way to end an arrest short of dying or
+//           out-running him.
 import * as THREE from 'three';
 import { capsule, capsuleHit } from './collide.js';
 
@@ -18,6 +20,7 @@ const R_VEH = { auto: 1.15, bike: 0.8 };
 // the punch clip jabs the right hand at phase 0.25 and the left at 0.75 (tools/anim_gait.py pose_punch): only the
 // right one, the hand with the lathi, lands a blow; the left jab is just a shove of the guard
 const HIT_PH = [0.25];
+const DOWN = 1.8;                                    // seconds you lie on the ground after every fourth blow
 // the cane in the right-hand bone's frame (bone +y runs wrist → fingers, +x out of the back of the hand, +z
 // toward the thumb): held through the palm. REST points it up over the shoulder (guard, and slung back while he
 // runs); STRIKE snaps the wrist so it chops forward-down along the jab. Picked by eye in the pane (§41).
@@ -116,12 +119,6 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     if (onFoot) { cop.state = 'back'; cop.t = 0; }
     mode = 'return'; catchT = 0;
   }
-  function challan() {
-    const fine = 300 * Math.max(1, Math.ceil(heat));
-    game.money = Math.max(0, game.money - fine); hud.setMoney(game.money);
-    audio.sfx('whistle');
-    done(`교통경찰에게 제압당했습니다 — 벌금 −₹${fine}`);
-  }
   function arrest() {
     const o = drive.vehicle;
     if (o) { drive.exit(true); life.abandon(o, 1.5); }
@@ -146,7 +143,8 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
   }
 
   function drawCop(clip, phase, tilt = 0) {
-    cop.V.set(cop.idx, cop.pos, cop.yaw, 1, clip, phase, tilt);
+    // his right fist stays closed round the lathi: the '<clip>_grip' copies baked for crowd_m2 (crowd.js, §42)
+    cop.V.set(cop.idx, cop.pos, cop.yaw, 1, cop.V.clips[`${clip}_grip`] ? `${clip}_grip` : clip, phase, tilt);
     // the cane goes wherever his right hand is in this exact frame (also when he staggers)
     const ok = cop.V.socket(cop.idx, 'hand_r', hand.matrix);
     // wrist snap: k rises to 1 on the blow (a narrow bump around the hit phase; phase distance wrapped to ±0.5)
@@ -221,18 +219,21 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     const p = rig.player.position;
     p.x += (dx / d) * 0.22; p.z += (dz / d) * 0.22; rig.pushOut(p);
     cop.strikes++;
-    if (cop.strikes >= 4 && game.health > 0) { playerDown = 2.8; rig.locked = true; hud.toast('곤봉에 맞아 쓰러졌습니다', 1.6); }
+    if (cop.strikes >= 4 && game.health > 0) {
+      cop.strikes = 0; playerDown = DOWN; rig.locked = true;
+      hud.toast(`곤봉에 맞아 쓰러졌습니다 — 돈을 줄 때까지 계속 때립니다 (E: ₹${bribePrice()})`, 2.2);
+    }
   }
 
   function update(dt) {
     msgCd -= dt;
     const p = rig.player.position;
-    // the player knocked flat: falls over backwards, lies, gets up as the fine is written
+    // the player knocked flat: falls over backwards, lies, gets back up — and he carries on (§42)
     if (playerDown > 0) {
       playerDown -= dt;
-      const u = 2.8 - playerDown;
+      const u = DOWN - playerDown;
       rig.downTilt = 1.4 * Math.min(1, (u / 0.45) ** 2) * (playerDown < 0.6 ? playerDown / 0.6 : 1);
-      if (playerDown <= 0) { release(); if (mode === 'arrest') challan(); }
+      if (playerDown <= 0) release();
     }
     if (onFoot) footUpdate(dt);
     if (mode === 'chase') {
@@ -274,7 +275,7 @@ export function createPolice({ life, drive, rig, hud, game, audio, cattle, layou
     vehicle: v, update, addHeat, hurtCop,
     /** the constable as a melee target while he is on foot */
     footTarget() { return onFoot && !cop.down && cop.state !== 'back' ? cop : null; },
-    bribeHint() { return nearHim() ? `E: ₹${bribePrice()} 쥐여주고 무마하기 (벌금 ₹${300 * Math.max(1, Math.ceil(heat))} 대신)` : null; },
+    bribeHint() { return nearHim() ? `E: ₹${bribePrice()} 쥐여주고 무마하기` : null; },
     /** E pressed: true if it was meant for him (handled), false if he is not near */
     bribe() {
       if (!nearHim()) return false;

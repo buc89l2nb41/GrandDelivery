@@ -115,7 +115,7 @@ const setupMaterial = (m) => {
 
 // ---------- life, props, effects ----------
 const obstacles = [{ x: 1.0, z: 30 }, { x: -3.0, z: 8 }, { x: 2.6, z: -20 }, { x: 0.5, z: -70 }, { x: -3.1, z: 18 }, { x: -2.6, z: -34 }, { x: 3.1, z: -58 }];
-const crowd = await loadCrowd({ crowd_m1: 60, crowd_m2: 52, crowd_m3: 50, crowd_f1: 30, crowd_f2: 25, crowd_f3: 45, crowd_f4: 45 }, setupMaterial);
+const crowd = await loadCrowd({ crowd_m1: 60, crowd_m2: 52, crowd_m3: 50, crowd_f1: 30, crowd_f2: 25, crowd_f3: 45, crowd_f4: 45 }, setupMaterial, { crowd_m2: ['idle', 'walk', 'run'] });   // the constable's right fist round his lathi (§42)
 const life = createLife(world, LAYOUT, obstacles, crowd, parked);
 const cattle = await createCattle(world, cowSpots, obstacles, setupMaterial);
 // player: MPFB skinned character (falls back to the instanced capsule person if the GLB is missing)

@@ -29,24 +29,46 @@ mat4 cSkinRow(int row) {
 mat4 cSkin() { return cSkinRow(int(aFrame.x)) * (1.0 - aFrame.z) + cSkinRow(int(aFrame.y)) * aFrame.z; }
 `;
 
-function bake(src) {
+// closed fists (METHODS §42): the GLB clips leave the fingers straight. While baking, finger bones are curled on
+// top of the clip: every 'punch' frame gets both fists, and a variant may ask for '<clip>_grip' copies of other
+// clips with the right hand closed (the constable holding his lathi). Curl = rotation about each finger bone's
+// local x (bone +y runs along the finger), radians per segment 01 / 02 / 03.
+export const CURL = { finger: [1.3, 1.6, 1.1], thumb: [0.35, 0.6, 0.6], thumbAxis: [1, 0, 0.6], sign: 1 };
+const FINGERS = ['index', 'middle', 'ring', 'pinky', 'thumb'];
+
+function bake(src, grip = []) {
   let sm = null;
   src.scene.traverse((o) => { if (o.isSkinnedMesh && !sm) sm = o; });
   const mixer = new THREE.AnimationMixer(src.scene);
   const nb = sm.skeleton.bones.length;
   const clips = {};
   let rows = 0;
-  for (const c of src.animations) { clips[c.name] = { start: rows, frames: Math.max(2, Math.round(c.duration * FPS) + 1), duration: c.duration }; rows += clips[c.name].frames; }
+  // what to bake: every clip once ('punch' with both fists), plus right-fist copies of the clips in `grip`
+  const jobs = src.animations.map((c) => ({ name: c.name, c, fist: c.name === 'punch' ? 'lr' : '' }));
+  for (const n of grip) { const c = src.animations.find((a) => a.name === n); if (c) jobs.push({ name: `${n}_grip`, c, fist: 'r' }); }
+  for (const J of jobs) { clips[J.name] = { start: rows, frames: Math.max(2, Math.round(J.c.duration * FPS) + 1), duration: J.c.duration }; rows += clips[J.name].frames; }
+  // finger bones by side, with their rest rotation (reset every frame so a curl never accumulates)
+  const fingers = { l: [], r: [] };
+  for (const b of sm.skeleton.bones) {
+    const mm = /^(index|middle|ring|pinky|thumb)_0([123])_([lr])$/.exec(b.name);
+    if (mm) fingers[mm[3]].push({ b, thumb: mm[1] === 'thumb', seg: +mm[2] - 1, rest: b.quaternion.clone() });
+  }
+  const fx = new THREE.Vector3(1, 0, 0), tAx = new THREE.Vector3(...CURL.thumbAxis).normalize(), cq = new THREE.Quaternion();
   const data = new Float32Array(nb * 16 * rows);
   const m = new THREE.Matrix4();
   // sockets: the bone's transform in the mesh's own space (bindMatrixInverse · bone.matrixWorld), 16 floats a row
   const sockets = {};
   for (const n of SOCKETS) { const b = sm.skeleton.bones.find((o) => o.name === n); if (b) sockets[n] = { bone: b, data: new Float32Array(16 * rows) }; }
-  for (const c of src.animations) {
-    const info = clips[c.name];
+  for (const J of jobs) {
+    const c = J.c, info = clips[J.name];
     const action = mixer.clipAction(c).play();
     for (let f = 0; f < info.frames; f++) {
+      for (const side of 'lr') for (const F of fingers[side]) F.b.quaternion.copy(F.rest);
       mixer.setTime(Math.min(f / FPS, c.duration));
+      for (const side of J.fist) for (const F of fingers[side]) {
+        const ang = CURL.sign * (F.thumb ? CURL.thumb : CURL.finger)[F.seg];
+        F.b.quaternion.multiply(cq.setFromAxisAngle(F.thumb ? tAx : fx, ang));
+      }
       src.scene.updateMatrixWorld(true);
       sm.skeleton.update();
       for (let b = 0; b < nb; b++) {
@@ -58,6 +80,7 @@ function bake(src) {
     }
     action.stop();
   }
+  for (const side of 'lr') for (const F of fingers[side]) F.b.quaternion.copy(F.rest);
   const tex = new THREE.DataTexture(data, nb * 4, rows, THREE.RGBAFormat, THREE.FloatType);
   tex.minFilter = tex.magFilter = THREE.NearestFilter;
   tex.needsUpdate = true;
@@ -65,8 +88,8 @@ function bake(src) {
 }
 
 export class CrowdVariant {
-  constructor(name, src, max, setupMaterial) {
-    const { sm, tex, clips, sockets } = bake(src);
+  constructor(name, src, max, setupMaterial, grip = []) {
+    const { sm, tex, clips, sockets } = bake(src, grip);
     this.name = name; this.clips = clips; this.sockets = sockets;
     this.max = max; this.used = 0;
     this.inst = [];                   // last pose per instance (for socket())
@@ -164,12 +187,15 @@ export class CrowdVariant {
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 const _qt = new THREE.Quaternion(), _x = new THREE.Vector3(1, 0, 0), _p = new THREE.Vector3();
 
-/** loads /chars/<name>.glb for each variant; resolves to { name: CrowdVariant } */
-export async function loadCrowd(spec, setupMaterial) {
+/**
+ * loads /chars/<name>.glb for each variant; resolves to { name: CrowdVariant }.
+ * grip: { variantName: [clip, ...] } → also bake '<clip>_grip' (right fist closed) for those clips
+ */
+export async function loadCrowd(spec, setupMaterial, grip = {}) {
   const out = {};
   await Promise.all(Object.entries(spec).map(async ([name, max]) => {
     const g = await loaders.gltf.loadAsync(`/chars/${name}.glb`);
-    out[name] = new CrowdVariant(name, g, max, setupMaterial);
+    out[name] = new CrowdVariant(name, g, max, setupMaterial, grip[name]);
   }));
   return out;
 }
