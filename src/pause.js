@@ -1,5 +1,5 @@
 // Pause menu (METHODS §24.5): Esc (or the gamepad Start button) freezes the simulation and shows
-// controls, side-job records and settings (volume, mouse sensitivity, render quality). Settings apply
+// controls, side-job records and settings (volume, music, mouse sensitivity, render quality). Settings apply
 // immediately and are saved with the game. The menu also opens by itself when the tab is hidden.
 const CSS = `
 #pause { position: fixed; inset: 0; display: none; place-items: center; background: rgba(10,12,14,.55); backdrop-filter: blur(3px);
@@ -42,6 +42,7 @@ export function createPause({ save, jobs, onSettings, onReset, onResume = () => 
     <h2>설정</h2>
     <label><span>밝기</span><input type="range" min="0.6" max="1.4" step="0.05" name="bright"></label>
     <label><span>음량</span><input type="range" min="0" max="1" step="0.05" name="volume"></label>
+    <label><span>음악</span><input type="range" min="0" max="1" step="0.05" name="music"></label>
     <label><span>마우스 감도</span><input type="range" min="0.3" max="2.5" step="0.05" name="sens"></label>
     <label><span>화질</span><select name="quality"><option value="high">높음 (그림자 2048)</option><option value="mid">중간</option><option value="low">낮음 (저사양)</option></select></label>
     <h2>키 설정 <small style="color:#aaa;letter-spacing:0">(버튼을 누르고 새 키 · Esc 취소)</small></h2><div class="binds"></div>
@@ -51,7 +52,7 @@ export function createPause({ save, jobs, onSettings, onReset, onResume = () => 
   const q = (s) => el.querySelector(s);
   let open = false;
 
-  for (const name of ['bright', 'volume', 'sens', 'quality']) {
+  for (const name of ['bright', 'volume', 'music', 'sens', 'quality']) {
     const input = q(`[name=${name}]`);
     input.addEventListener('input', () => {
       save.settings[name] = name === 'quality' ? input.value : Number(input.value);
@@ -79,7 +80,7 @@ export function createPause({ save, jobs, onSettings, onReset, onResume = () => 
   }
   function render() {
     renderBinds();
-    for (const name of ['bright', 'volume', 'sens', 'quality']) q(`[name=${name}]`).value = save.settings[name];
+    for (const name of ['bright', 'volume', 'music', 'sens', 'quality']) q(`[name=${name}]`).value = save.settings[name];
     q('.rec').innerHTML = jobs.map((J) => {
       const r = save.records[J.id];
       return `<tr><td>${J.title}</td><td>${r ? `${(JOB_FMT[J.id] || ((x) => `최고 ${x.best}`))(r)} · ${r.wins}회 성공` : '—'}</td></tr>`;

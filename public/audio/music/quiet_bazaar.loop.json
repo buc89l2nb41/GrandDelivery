@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "title": "Quiet Bazaar",
+  "sampleRate": 44100,
+  "frames": 3704400,
+  "seconds": 84,
+  "loop": {
+    "start": 0,
+    "end": 3704400,
+    "note": "end는 포함하지 않는 샘플 번호입니다 (start ≤ i < end)"
+  },
+  "bpm": 80,
+  "meter": 4,
+  "beats": 112,
+  "bars": 28,
+  "key": "D yaman",
+  "seed": 11,
+  "banks": "safe",
+  "sections": [
+    {
+      "name": "I",
+      "startBeat": 0,
+      "startFrame": 0,
+      "bars": 4,
+      "energy": 0.3
+    },
+    {
+      "name": "A",
+      "startBeat": 16,
+      "startFrame": 529200,
+      "bars": 8,
+      "energy": 0.45
+    },
+    {
+      "name": "B",
+      "startBeat": 48,
+      "startFrame": 1587600,
+      "bars": 8,
+      "energy": 0.55
+    },
+    {
+      "name": "A",
+      "startBeat": 80,
+      "startFrame": 2646000,
+      "bars": 8,
+      "energy": 0.45
+    }
+  ],
+  "wavSha256": "c1c169581ec7d5b8375c063f71093998f63326f1fd3ec71b2cdc243b4ac0b326"
+}

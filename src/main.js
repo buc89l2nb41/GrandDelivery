@@ -358,6 +358,7 @@ const missions = createMissions({
 // ---------- pause menu + settings + autosave (METHODS §24.4–24.5) ----------
 function applySettings(st, changed) {
   audio.setVolume(st.volume);
+  audio.setMusic(st.music);
   if (brightness !== st.bright) { brightness = st.bright; applyParams(); }
   rig.sens = st.sens;
   if (!changed || changed === 'quality') {

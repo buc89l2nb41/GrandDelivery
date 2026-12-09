@@ -1,5 +1,5 @@
-// Procedural sound (METHODS §24.1, §25.1): every sound is synthesised with the Web Audio API at runtime, so it
-// adds 0 bytes to the download. Browsers only start audio after a user gesture, so unlock() is called on the
+// Procedural sound (METHODS §24.1, §25.1): every sound effect is synthesised with the Web Audio API at runtime,
+// so it adds 0 bytes to the download; only the background music (§86) is a file. Browsers only start audio after a user gesture, so unlock() is called on the
 // first key press / click.
 //   engine   (player) two detuned oscillators (saw + square) through a low-pass; pitch follows speed, the
 //            filter opens with throttle; the auto gets a slow "putter" amplitude wobble (two-stroke character)
@@ -9,11 +9,16 @@
 //   train    low rumble + a three-note horn, both positioned at the nearest carriage (panned)
 //   radio    (§25.1) a chai-stall radio: tanpura-like drone, a plucked melody in an original pentatonic
 //            pattern and a light 8-beat hand-drum loop, scheduled ahead of time, positioned at the stall
+//   music    (§86) the one audio FILE: "Quiet Bazaar" (TuneSmith, CC0 samples, 84 s seamless loop). Fetched and
+//            decoded after the first gesture (ogg, or m4a where Ogg Vorbis cannot play: Safari/iPhone), looped on
+//            an AudioBufferSourceNode (no seam click, unlike <audio loop>), on its own gain under master; it
+//            ducks near the chai-stall radio so the two tunes do not clash
 //   sfx      short one-shots: coin, crash, start, fail, ping, pet, buy, record, whistle, splash, stroke, wash, jump, land, punch, punchHeavy, swing, block, baton, retch, moo
 // Positions are in street space (the same space as rig.player / the camera, both children of `world`).
 export function createAudio() {
   let ctx = null, master = null, noise = null;
-  let volume = 0.8;
+  let volume = 0.8, music = 0.7;
+  const MUSIC_GAIN = 0.45;          // music = 0.7 (default) -> 0.315 under master, below engine / crowd / radio
   const st = {};
 
   function makeNoise(brown) {
@@ -64,6 +69,8 @@ export function createAudio() {
     master = ctx.createGain(); master.gain.value = volume; master.connect(ctx.destination);
     noise = { white: makeNoise(false), brown: makeNoise(true) };
     st.eng = engineVoice(master);
+    st.music = gainNode(0); st.musicDuck = 1;
+    loadMusic();
     st.traffic = [0, 1, 2].map(() => { const p = panner(3, 1.4); return { p, v: engineVoice(p) }; });
     // horn
     st.horn = gainNode(0);
@@ -92,6 +99,25 @@ export function createAudio() {
     for (const f of [146.8, 220, 293.7]) { const o = osc('sawtooth', f); o.detune.value = Math.random() * 6 - 3; o.connect(dg); }
     const trem = osc('sine', 0.35), td = ctx.createGain(); td.gain.value = 0.06; trem.connect(td); td.connect(dg.gain);
   }
+
+  // music: fetch + decode once; a failed load just leaves the game without music
+  function loadMusic() {
+    const probe = document.createElement('audio');
+    const ext = probe.canPlayType('audio/ogg; codecs=vorbis') ? 'ogg' : 'm4a';
+    fetch(`${import.meta.env.BASE_URL}audio/music/quiet_bazaar.${ext}`)
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then((data) => new Promise((ok, bad) => ctx.decodeAudioData(data, ok, bad)))   // callback form: old Safari
+      .then((buf) => {
+        const s = ctx.createBufferSource();
+        s.buffer = buf; s.loop = true; s.loopStart = 0; s.loopEnd = buf.duration;
+        s.connect(st.music); s.start();
+        st.musicSrc = s;
+        st.music.gain.setValueAtTime(0, ctx.currentTime);
+        ramp(st.music.gain, music * MUSIC_GAIN * st.musicDuck, 1.2);          // ~3 s fade in
+      })
+      .catch((e) => console.warn('music not loaded:', e));
+  }
+  const musicTarget = () => music * MUSIC_GAIN * st.musicDuck;
 
   function tone(type, f0, f1, dur, vol, at = 0, to = master, pan = 0, startAt = null) {
     const t = startAt ?? ctx.currentTime + at;
@@ -165,7 +191,10 @@ export function createAudio() {
     },
     get ready() { return !!ctx && ctx.state === 'running'; },
     get context() { return ctx; },   // debugging (window.app.audio.context)
+    get musicInfo() { return st.musicSrc ? { seconds: st.musicSrc.buffer.duration, gain: st.music.gain.value, duck: st.musicDuck } : null; },   // debugging
     setVolume(v) { volume = v; if (master) ramp(master.gain, v, 0.05); },
+    /** music level 0..1 (settings) */
+    setMusic(v) { music = v; if (st.musicSrc) ramp(st.music.gain, musicTarget(), 0.1); },
     /** the listener = the camera: position + forward/up vectors in street space */
     listener(pos, fwd) {
       if (!ctx) return;
@@ -208,6 +237,11 @@ export function createAudio() {
         tone('square', f, f * 0.98, 0.32, 0.08, 0, st.honkP); tone('square', f * 1.19, f * 1.17, 0.32, 0.06, 0, st.honkP);
       }
       if (radioAt) { place(st.radioP, radioAt.x, radioAt.z, 1.6); ramp(st.radio.gain, 0.5, 0.5); radioTick(); }
+      // duck the music to 30% within 6 m of the radio, back to full by 18 m
+      const d = radioAt ? Math.hypot(around.x - radioAt.x, around.z - radioAt.z) : 1e9;
+      const u = Math.min(1, Math.max(0, (d - 6) / 12));
+      st.musicDuck = 0.3 + 0.7 * u * u * (3 - 2 * u);
+      if (st.musicSrc) ramp(st.music.gain, musicTarget(), 0.6);
     },
     /** at: nearest carriage point {x, z} or null; approaching: the train is coming closer */
     train(at, dist, approaching) {

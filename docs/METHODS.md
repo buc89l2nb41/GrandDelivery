@@ -2555,3 +2555,25 @@ npm run vehicles:compress   # node tools/build_vehicles.mjs assets_src/vehicles 
   - 남긴 것: 기존 플러그인 19개(R1~R4, M1~M6, F1~F3, T1·T2, L1~L3, P1)와 새 플러그인 3개(표면 S1~S5·S7·P2, 사람 만들기 R5·R6, 하드서피스 W4).
   - 뺀 것: D1~D3, G1~G8, W1~W3, F4, T3, S6, R3의 휘두르기, M5의 게임 안 렌더 코드, S3의 셰이더 방식, S7의 화면 밝기. 모두 계획 문서 부록 A에 모아 GrandDelivery `AGENTS.md`로 갈 내용(약속, 주제별 METHODS 절, 확인 방법)으로 정리했습니다.
   - S3은 셰이더 대신 텍스처·버텍스 컬러에 **굽는** 방식으로 바꿔 플러그인에 남겼습니다.
+
+## 86. 배경 음악 "Quiet Bazaar" (TuneSmith 세션 요청: 사용자가 그 세션에서 게임에 넣어 달라고 함)
+- **무엇:** 게임에 처음으로 소리 **파일**이 들어갔습니다. TuneSmith로 만든 잔잔한 인도 시장 곡입니다.
+  - 시타르, 반수리, 산투르, 하모늄, 탄푸라식 드론, 타블라. D 야만, 80 BPM, 28마디, 84.0초, 이음매 없는 반복.
+  - TuneSmith 측정: −17 LUFS, 실제 피크 −3.02 dBTP, 검사 17/17.
+  - 악기 소리는 모두 CC0라 표기 의무는 없습니다. 출처는 `public/audio/music/quiet_bazaar.CREDITS.txt`.
+  - 파일: `quiet_bazaar.ogg`(1.76 MB, TuneSmith 내보내기), `quiet_bazaar.m4a`(1.38 MB, AAC 128k, Safari·아이폰용), `.loop.json`(반복 구간, 구역 시작 프레임), `.beats.json`(박자 시각).
+  - 곡 설계 파일은 저장소 밖 `D:\Claude\GrandDelivery\tunesmith\quiet_bazaar.song.json`에 있습니다. TuneSmith에서 `D:\Claude\GrandDelivery`를 게임으로 연결하면 다시 열어 고칠 수 있습니다.
+- **어떻게 (`src/audio.js`):**
+  - 첫 사용자 동작에서 `unlock()` → `build()`가 `loadMusic()`을 부릅니다. 그 전에는 받지 않으므로 첫 로딩 용량은 그대로입니다.
+  - 형식 고르기: `canPlayType('audio/ogg; codecs=vorbis')`가 빈 문자열이면 m4a, 아니면 ogg.
+  - `fetch` → `decodeAudioData`(옛 Safari 때문에 콜백 형태를 Promise로 감쌈) → `AudioBufferSourceNode`에 `loop = true`, `loopStart 0`, `loopEnd = duration`. `<audio loop>`는 이음매에서 딸깍 소리가 날 수 있어서 쓰지 않았습니다.
+  - 자기 gain 노드를 master 아래에 둡니다. 크기 = 음악 설정(기본 0.7) × 0.45 ≈ 0.315. 엔진·군중·라디오보다 아래에 깔립니다. 처음에는 약 3초에 걸쳐 커집니다.
+  - **라디오 근처에서 줄이기:** 차이 가게 라디오(§25.1)는 자기 탄푸라와 가락이 있어서 두 곡이 겹칩니다. `ambient()`가 청취자–라디오 거리로 6 m 안에서는 30%, 18 m부터 100%가 되게 smoothstep으로 줄입니다.
+  - 받기나 해독이 실패하면 경고만 남기고 음악 없이 돌아갑니다.
+- **설정:** 일시정지 메뉴에 '음악' 슬라이더를 넣었습니다(`settings.music`, 기본 0.7, 저장됨). 전체 '음량'은 음악까지 같이 줄입니다.
+- **검증 (데스크톱 Chrome, 개발 서버):**
+  - 클릭 뒤 AudioContext running, ogg 선택, 84초 버퍼 재생, 콘솔 오류 없음.
+  - 라디오 옆(시작 지점) duck 0.44 → 거리 50 m 이상에서 1.0, 음악 크기 0.315. 슬라이더 0이면 0으로 내려감.
+  - 이음매: 해독한 마지막 샘플과 첫 샘플 차이가 ogg 0.0014, m4a 0.0001로, 곡 안의 보통 샘플 간 변화(최대 약 0.12)보다 훨씬 작습니다. m4a도 해독 길이가 ogg와 같은 4,032,000 샘플(48 kHz에서 84.0초)이라 AAC 앞 지연으로 길이가 어긋나지 않았습니다.
+  - **아직 안 한 것:** 실제 휴대폰, 특히 아이폰 Safari(m4a 경로)에서 듣기.
+- **디버그:** `window.app.audio.musicInfo` → `{ seconds, gain, duck }`.

@@ -1,0 +1,6 @@
+"Quiet Bazaar"에 쓴 악기 소리 출처
+모두 조건 없이 쓸 수 있는 소리(CC0·퍼블릭 도메인)입니다. 출처는 참고로 적어 둡니다.
+
+- 인도 악기: Narayan Bhagawan Raikar (시타르·셰나이), dio_333 via Sonic Pi (타블라), cabled_mess (하모늄), Versilian Community Sample Library (만지라·프레임 드럼)
+  라이선스: CC0 (조건 없음)
+  출처: tools/packs/india.sources.json
