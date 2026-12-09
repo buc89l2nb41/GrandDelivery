@@ -331,6 +331,8 @@ PolyHaven API ─ph_models.py─▶ assets_src/ph_raw/<id>/*.gltf
 
 ## 17. 툴·스킬로 만들기 좋은 단위 (제안)
 
+> 이 제안을 MakerHub 플러그인별로 다시 정리한 계획은 [MAKERHUB_PLAN.md](MAKERHUB_PLAN.md)에 있습니다(§85).
+
 1. **`polyhaven-fetch`:** id 목록과 해상도를 받아 텍스처·HDRI·모델을 받고, 카테고리·태그 검색도 합니다(`api.polyhaven.com/assets?t=&c=`).
 2. **`blender-clean-glb`:** 헤드리스로 decimate 예산 적용, 기준점을 바닥에 맞추기, 크기 리포트, GLB 내보내기. `bl_clean.py`를 그대로 쓰면 됩니다.
 3. **`web-asset-compress`:** 텍스처 폴더를 KTX2로(ETC1S/UASTC 자동 선택), GLB를 KTX2 + meshopt로 압축합니다. `build_assets.mjs`를 그대로 쓰면 됩니다.
@@ -2534,3 +2536,11 @@ npm run vehicles:compress   # node tools/build_vehicles.mjs assets_src/vehicles 
   - 로딩 중 단계가 '사람들 → 소 → 소품'으로 바뀌었습니다.
   - 로딩 중에 `ErrorEvent`를 보내자 "게임을 시작하지 못했어요 / 오류: 테스트 오류 @ index.js:42"가 나왔습니다.
   - 모바일 에뮬레이션에서 `preserveDrawingBuffer: false`, `samples: 0`인 상태로 정상 시작했습니다. 데스크톱은 그대로입니다.
+
+## 85. MakerHub 플러그인 보강 계획 문서 (사용자 요청 "기능들을 어떻게 넣을지 쭉 정리한 문서를 하나 만들어놓자 … 내 최종 목표는 MakerHub에서 GrandDelivery를 만들고 보완하는거야")
+- **무엇:** 이 문서의 방법들을 MakerHub 플러그인(Rigsmith, MapSmith, FXSmith, TuneSmith, LowPolyCultivar, PromptAssetForge)과 MakerHub 본체에 어떻게 넣을지 [MAKERHUB_PLAN.md](MAKERHUB_PLAN.md)에 정리했습니다.
+  - 항목마다 출처(파일, 절), 넣는 모양(새 도구 또는 기존 도구 확장), 일반화할 점, 게임에서 확인하는 법, 크기·우선순위·상태가 있습니다.
+- **어떻게:**
+  - 각 플러그인의 `makerhub-plugin.json`과 MCP 서버(`registerTool` 설명)를 읽어 이미 있는 기능을 빼고, 없는 것만 골랐습니다.
+  - 플러그인 범위 밖인 게임 규칙 코드는 레시피(G)로 나눴고, MakerHub 본체의 빈 곳(H1 웹 엔진 프리셋, H2 결과를 `public/`로 가져오기)을 앞에 두었습니다.
+- **주의:** 검토하며 항목 상태를 바꿉니다. 구현은 플러그인 저장소마다 따로 세션으로 합니다.
