@@ -1,6 +1,7 @@
 // Painted shop signboards and a billboard, drawn on canvas. All names and brands are fictional
 // (ordinary family names / generic trades, no real companies, no religious names).
 import * as THREE from 'three';
+import { fit } from './lowmem.js';
 
 const SHOPS = [
   ['गुप्ता किराना स्टोर', 'GUPTA KIRANA STORE', 'राशन · दाल · मसाले'],
@@ -58,7 +59,7 @@ export function signMaterial(i) {
   g.fillStyle = fg; g.font = `32px ${FONT}`;
   g.fillText(`${sub}   ☎ 98${(100 + key * 37) % 900 + 100}-XXXXX`, w / 2, 220, w - 120);
   weather(g, w, h, key + 1);
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(fit(c));
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.75 });
   cache.set(key, m);
@@ -83,7 +84,7 @@ export function billboardMaterial() {
   g.fillStyle = '#3b1f0f'; g.beginPath(); g.roundRect(760, 120, 110, 300, 30); g.fill(); g.fillRect(795, 70, 40, 60);
   g.fillStyle = '#ffde59'; g.fillRect(760, 230, 110, 60);
   weather(g, w, h, 77);
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(fit(c));
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 });
 }
@@ -112,7 +113,7 @@ export function coachMaterial(n) {
   let s = n * 31 + 7; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(120,70,40,${0.08 + r() * 0.15})`; g.fillRect(r() * w, h * 0.6, 2 + r() * 3, h * 0.4 * r()); }
   for (let i = 0; i < 4000; i++) { g.fillStyle = `rgba(30,25,20,${r() * 0.12})`; g.fillRect(r() * w, r() * h, 2, 2); }
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(fit(c));
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, metalness: 0.25 });
 }

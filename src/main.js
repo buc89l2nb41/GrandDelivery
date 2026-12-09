@@ -20,6 +20,7 @@ import { createMissions } from './missions.js';
 import { buildTunnels, TUNNEL } from './tunnels.js';
 import { buildEdges } from './edges.js';
 import { createAudio } from './audio.js';
+import { releaseCanvases } from './lowmem.js';
 import { loadSave, writeSave, clearSave } from './save.js';
 import { createPause } from './pause.js';
 import { createPolice } from './police.js';
@@ -959,6 +960,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 stage('첫 화면 그리기');
+const freed = releaseCanvases(renderer, scene);   // §87: GPU copies only, canvas pixels dropped
 window.__loaded = true;
 document.getElementById('loading').remove();
 document.getElementById('help').innerHTML = '드래그: 시점 · WASD: 이동 · Q/E: 아래/위 · Shift: 빠르게<br />1–4: 카메라 · C: 캐릭터 플레이 · H: 튜닝 · P: 기차 정지 · U: HUD 숨김<br />F 차량 · G 경적 · E 상호작용 · R 재도전 · Esc 메뉴 · 게임패드 지원';
@@ -973,4 +975,4 @@ window.addEventListener('resize', () => {
 });
 
 // Debug/automation handle (used for look-dev from the agent's browser session)
-window.app = { melee, vomit, blood, avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river, worldmap };
+window.app = { melee, vomit, blood, avatar: () => avatar, cattle, THREE, renderer, scene, camera, world, train, csm, sky, params, applyParams, rig, post, hazeUniforms, atmo, life, hud, game, propCount, drive, missions, audio, save, pause, persist, police, keymap, touch, river, worldmap, freed };

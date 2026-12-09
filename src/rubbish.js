@@ -6,6 +6,7 @@
 //     half sunk in the water (the opaque water hides the submerged part), mostly placed *on* the mat clumps
 //     and drifting at exactly the mat's scroll speed so they stay on them; a sparse scatter rides mid-river.
 import * as THREE from 'three';
+import { fit } from './lowmem.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RIVER, riverFlowAt as flowAt, groundAt } from './world.js';
 
@@ -224,7 +225,8 @@ function paintMat() {
     }
   }
   nctx.putImageData(nimg, 0, 0);
-  const map = new THREE.CanvasTexture(col), normalMap = new THREE.CanvasTexture(nc);
+  hgt.width = hgt.height = 0;                                  // heights are baked into the normal map: free them now
+  const map = new THREE.CanvasTexture(fit(col)), normalMap = new THREE.CanvasTexture(fit(nc));
   for (const t of [map, normalMap]) { t.wrapS = THREE.RepeatWrapping; t.flipY = false; t.anisotropy = 8; }   // row 0 = v 0 = the bank
   map.colorSpace = THREE.SRGBColorSpace;
   return { map, normalMap };

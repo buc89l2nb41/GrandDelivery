@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fit } from './lowmem.js';
 import { assignTex } from './materials.js';
 
 // A wooden country boat of the ghats (METHODS §74). Bow = +z, 6.2 m long, 1.5 m beam.
@@ -107,7 +108,7 @@ function hullTexture(paint) {
   }
   const out = {};
   for (const [k, c, srgb] of [['map', col, true], ['bumpMap', bump, false], ['roughnessMap', rough, false]]) {
-    const t = new THREE.CanvasTexture(c);
+    const t = new THREE.CanvasTexture(fit(c));
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.anisotropy = 8; t.wrapS = THREE.ClampToEdgeWrapping;
     out[k] = t;
