@@ -68,12 +68,14 @@ export async function createCattle(world, spots, obstacles, setupMaterial) {
    * Hit by a vehicle (METHODS §54, animated §56): (ux, uz) = the way it is thrown (from the vehicle to the cow),
    * speed in m/s. It slides 0.6–2.2 m that way over 0.6 s while playing 'fall<L|R>' (1.0 s, once: front knees
    * buckle, it rolls onto that flank with the legs flailing, lands with a rock), then 'down<L|R>' (lying on its
-   * side breathing hard, paddling, trying to lift its head) for 3–5 s, then 'getup<L|R>' (2.4 s, once: rolls onto
+   * side breathing hard, paddling, trying to lift its head) for 3–5 s, then 'getup<L|R>' (once: rolls onto
    * its chest with the legs folded, hindquarters up first while kneeling in front, then up in front), then idles.
    * All of the body motion is in the clips (tools/bl_cow.py); here only the slide and the clip timing.
    * L = it lands on its left flank (+x in its own frame), i.e. thrown towards its left. A cow already down is left alone.
    */
-  const FALL_T = 1.0, GETUP_T = 2.4;
+  // stage lengths come from the clips themselves (§88): the GLB clips are exported 1.25× longer than authored
+  // (24 fps export of 30 fps keys), so fixed seconds cut 'getup' at 80% and the cow popped up into 'idle'
+  const clipT = (c, name) => c.acts[name].getClip().duration;
   for (const c of cows) for (const n of ['fallL', 'fallR', 'getupL', 'getupR']) if (c.acts[n]) { c.acts[n].setLoop(THREE.LoopOnce, 1); c.acts[n].clampWhenFinished = true; }
   function knock(c, ux, uz, speed) {
     if (c.down || !c.acts.fallL) return false;
@@ -82,6 +84,7 @@ export async function createCattle(world, spots, obstacles, setupMaterial) {
     const p = c.root.position;
     c.down = { t: 0, x0: p.x, z0: p.z, ux, uz, slide: THREE.MathUtils.clamp(0.4 + speed * 0.18, 0.6, 2.2),
       side: lx >= 0 ? 'L' : 'R', lie: 3 + Math.random() * 2, stage: 'fall' };
+    c.down.fallT = clipT(c, 'fall' + c.down.side); c.down.upT = clipT(c, 'getup' + c.down.side);
     c.target = null;
     play(c, 'fall' + c.down.side, 0.1);
     return true;
@@ -91,9 +94,9 @@ export async function createCattle(world, spots, obstacles, setupMaterial) {
     D.t += dt;
     const u = Math.min(1, D.t / 0.6), s = D.slide * (1 - (1 - u) * (1 - u));
     p.x = D.x0 + D.ux * s; p.z = D.z0 + D.uz * s;
-    if (D.stage === 'fall' && D.t >= FALL_T) { D.stage = 'down'; play(c, 'down' + D.side, 0.25); }
-    else if (D.stage === 'down' && D.t >= FALL_T + D.lie) { D.stage = 'getup'; play(c, 'getup' + D.side, 0.3); }
-    else if (D.stage === 'getup' && D.t >= FALL_T + D.lie + GETUP_T) { c.down = null; c.timer = 4 + Math.random() * 4; play(c, 'idle', 0.35); }
+    if (D.stage === 'fall' && D.t >= D.fallT) { D.stage = 'down'; play(c, 'down' + D.side, 0.25); }
+    else if (D.stage === 'down' && D.t >= D.fallT + D.lie) { D.stage = 'getup'; play(c, 'getup' + D.side, 0.3); }
+    else if (D.stage === 'getup' && D.t >= D.fallT + D.lie + D.upT) { c.down = null; c.timer = 4 + Math.random() * 4; play(c, 'idle', 0.35); }
     if (c.ob) { c.ob.x = p.x; c.ob.z = p.z; }
   }
 
